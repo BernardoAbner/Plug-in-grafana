@@ -307,13 +307,26 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
       })
 
       // ─── Categoria: Macro-Cards ─────────────────────────────────────────────
+      .addRadio({
+        path: 'macroCardStyle',
+        name: 'Estilo de Visualização dos Macro-Cards',
+        defaultValue: 'default',
+        category: ['Macro-Cards'],
+        settings: {
+          options: [
+            { value: 'default', label: 'Padrão - Grade/Horizontal' },
+            { value: 'dual_bar', label: 'Barra Dupla - Split Progress' },
+          ],
+        },
+        showIf: (o) => o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro',
+      })
       .addTextInput({
         path: 'macroCardsLabel',
         name: 'Rótulo do Agrupamento',
         description: 'Texto exibido no fundo do painel inteiro',
         defaultValue: 'VISÃO GERAL NOC',
         category: ['Macro-Cards'],
-        showIf: (o) => o.viewMode === 'macro_cards',
+        showIf: (o) => o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro',
       })
       .addNumberInput({
         path: 'macroCardsCount',
@@ -322,7 +335,7 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
         defaultValue: 1,
         category: ['Macro-Cards'],
         settings: { min: 1, max: 5, integer: true },
-        showIf: (o) => o.viewMode === 'macro_cards',
+        showIf: (o) => o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro',
       })
       .addBooleanSwitch({
         path: 'showParentHeader',
@@ -330,7 +343,7 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
         description: 'Ativa ou desativa o ícone, título e status de todos os cards pais.',
         defaultValue: true,
         category: ['Macro-Cards'],
-        showIf: (o) => o.viewMode === 'macro_cards',
+        showIf: (o) => o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro',
       })
       .addRadio({
         path: 'parentThresholdTarget',
@@ -346,7 +359,7 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
             { value: 'both', label: 'Ambos' },
           ],
         },
-        showIf: (o) => o.viewMode === 'macro_cards',
+        showIf: (o) => o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro',
       })
       .addRadio({
         path: 'childThresholdTarget',
@@ -362,7 +375,9 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
             { value: 'both', label: 'Ambos' },
           ],
         },
-        showIf: (o) => o.viewMode === 'macro_cards',
+        showIf: (o) =>
+          (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+          (o.macroCardStyle ?? 'default') === 'default',
       })
       .addRadio({
         path: 'subMetricFontSize',
@@ -377,7 +392,26 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
             { value: 'large', label: 'Grande' },
           ],
         },
-        showIf: (o) => o.viewMode === 'macro_cards',
+        showIf: (o) =>
+          (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+          (o.macroCardStyle ?? 'default') === 'default',
+      })
+      .addRadio({
+        path: 'dualBarValueSize',
+        name: 'Tamanho da Fonte do Valor das Barras',
+        description: 'Tamanho tipográfico dos valores percentuais/numéricos das barras de progresso.',
+        category: ['Macro-Cards'],
+        defaultValue: 'md',
+        settings: {
+          options: [
+            { value: 'sm', label: 'Compacto (13px)' },
+            { value: 'md', label: 'Médio (15px, Padrão)' },
+            { value: 'lg', label: 'Grande (17px)' },
+          ],
+        },
+        showIf: (o) =>
+          (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+          o.macroCardStyle === 'dual_bar',
       });
 
     // ─── Configurações Dinâmicas por Card Pai e Submétricas ──────────────────
@@ -388,13 +422,13 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
           path: `mc${i}_title`,
           name: `Card Pai ${i} - Título`,
           category: [`Card Pai ${i}`],
-          showIf: (o) => o.viewMode === 'macro_cards' && (o.macroCardsCount ?? 1) >= i,
+          showIf: (o) => (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') && (o.macroCardsCount ?? 1) >= i,
         })
         .addTextInput({
           path: `mc${i}_subtitle`,
           name: `Card Pai ${i} - Subtítulo`,
           category: [`Card Pai ${i}`],
-          showIf: (o) => o.viewMode === 'macro_cards' && (o.macroCardsCount ?? 1) >= i,
+          showIf: (o) => (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') && (o.macroCardsCount ?? 1) >= i,
         })
         .addSelect({
           path: `mc${i}_icon`,
@@ -402,7 +436,7 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
           defaultValue: 'server',
           category: [`Card Pai ${i}`],
           settings: { options: ICON_OPTIONS },
-          showIf: (o) => o.viewMode === 'macro_cards' && (o.macroCardsCount ?? 1) >= i,
+          showIf: (o) => (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') && (o.macroCardsCount ?? 1) >= i,
         })
         .addRadio({
           path: `mc${i}_iconStyle`,
@@ -415,7 +449,7 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
               { value: 'clean', label: 'Sem Fundo (Clean)' },
             ],
           },
-          showIf: (o) => o.viewMode === 'macro_cards' && (o.macroCardsCount ?? 1) >= i,
+          showIf: (o) => (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') && (o.macroCardsCount ?? 1) >= i,
         })
         .addCustomEditor({
           id: `mc${i}_statusSource`,
@@ -423,8 +457,9 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
           name: `Card Pai ${i} - Métrica de Status Global`,
           description: 'Métrica usada para determinar a cor do card.',
           editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
           category: [`Card Pai ${i}`],
-          showIf: (o) => o.viewMode === 'macro_cards' && (o.macroCardsCount ?? 1) >= i,
+          showIf: (o) => (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') && (o.macroCardsCount ?? 1) >= i,
         })
         .addRadio({
           path: `mc${i}_layoutType`,
@@ -437,7 +472,10 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
               { value: 'horizontal', label: 'Horizontal Adaptativo' },
             ],
           },
-          showIf: (o) => o.viewMode === 'macro_cards' && (o.macroCardsCount ?? 1) >= i,
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            (o.macroCardStyle ?? 'default') === 'default',
         })
         .addNumberInput({
           path: `mc${i}_childrenCount`,
@@ -445,7 +483,577 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
           category: [`Card Pai ${i}`],
           defaultValue: 5,
           settings: { min: 1, max: 8, integer: true },
-          showIf: (o) => o.viewMode === 'macro_cards' && (o.macroCardsCount ?? 1) >= i,
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            (o.macroCardStyle ?? 'default') === 'default',
+        })
+
+        // ─── Estilo Barra Dupla (Dual Bar - Split Progress) ─────────────────
+        // Query Principal do Cluster / Card Pai
+        .addTextInput({
+          path: `parent_${i}_query_ref`,
+          name: `Card Pai ${i} - Query do Cluster (ex: A, B, C...)`,
+          description: `Letra da Query no Grafana (A, B, C...) que contém as métricas deste Cluster. Isola os dados deste card exclusivamente a esta Query.`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: A (ou B, C, D...)',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+
+        // Status Global
+        .addBooleanSwitch({
+          path: `parent_${i}_dual_show_badge`,
+          name: `Card Pai ${i} - Exibir Badge de Status`,
+          defaultValue: true,
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+
+        // Barra Esquerda
+        .addTextInput({
+          path: `parent_${i}_left_label`,
+          name: `Card Pai ${i} - Barra Esquerda: Rótulo`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Nome automático do Zabbix',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_left_item`,
+          name: `Card Pai ${i} - Barra Esquerda: Nome do Item (Zabbix)`,
+          description: `Nome ou regex do item no Zabbix (ex: CPU utilization ou /CPU/). Busca dentro da Query configurada acima.`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: CPU utilization',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addCustomEditor({
+          id: `parent_${i}_left_metric`,
+          path: `parent_${i}_left_metric`,
+          name: `Card Pai ${i} - Barra Esquerda: Métrica (Seletor Manual)`,
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_left_sub1_item`,
+          name: `Card Pai ${i} - Barra Esquerda: Sub-métrica 1 (Item)`,
+          description: `Nome ou regex do item no Zabbix (ex: CPU usage GHz).`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: CPU usage GHz',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addCustomEditor({
+          id: `parent_${i}_left_sub1`,
+          path: `parent_${i}_left_sub1`,
+          name: `Card Pai ${i} - Barra Esquerda: Sub-métrica 1 (Seletor Manual)`,
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_left_sub2_item`,
+          name: `Card Pai ${i} - Barra Esquerda: Sub-métrica 2 (Item)`,
+          description: `Nome ou regex do item no Zabbix (ex: Total CPU GHz).`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: Total CPU GHz',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addCustomEditor({
+          id: `parent_${i}_left_sub2`,
+          path: `parent_${i}_left_sub2`,
+          name: `Card Pai ${i} - Barra Esquerda: Sub-métrica 2 (Seletor Manual)`,
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+
+        // Barra Direita
+        .addTextInput({
+          path: `parent_${i}_right_label`,
+          name: `Card Pai ${i} - Barra Direita: Rótulo`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Nome automático do Zabbix',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_right_item`,
+          name: `Card Pai ${i} - Barra Direita: Nome do Item (Zabbix)`,
+          description: `Nome ou regex do item no Zabbix (ex: Memory utilization ou /Memory/). Busca dentro da Query configurada acima.`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: Memory utilization',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addCustomEditor({
+          id: `parent_${i}_right_metric`,
+          path: `parent_${i}_right_metric`,
+          name: `Card Pai ${i} - Barra Direita: Métrica (Seletor Manual)`,
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_right_sub1_item`,
+          name: `Card Pai ${i} - Barra Direita: Sub-métrica 1 (Item)`,
+          description: `Nome ou regex do item no Zabbix (ex: Memory used).`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: Memory used',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addCustomEditor({
+          id: `parent_${i}_right_sub1`,
+          path: `parent_${i}_right_sub1`,
+          name: `Card Pai ${i} - Barra Direita: Sub-métrica 1 (Seletor Manual)`,
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_right_sub2_item`,
+          name: `Card Pai ${i} - Barra Direita: Sub-métrica 2 (Item)`,
+          description: `Nome ou regex do item no Zabbix (ex: Total memory).`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: Total memory',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addCustomEditor({
+          id: `parent_${i}_right_sub2`,
+          path: `parent_${i}_right_sub2`,
+          name: `Card Pai ${i} - Barra Direita: Sub-métrica 2 (Seletor Manual)`,
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+
+        // Rodapé
+        .addTextInput({
+          path: `parent_${i}_footer_left_label`,
+          name: `Card Pai ${i} - Rodapé Esquerdo: Rótulo`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Nome automático do Zabbix',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_footer_left_item`,
+          name: `Card Pai ${i} - Rodapé Esquerdo: Nome do Item (Zabbix)`,
+          description: `Nome ou regex do item no Zabbix (ex: Free swap space).`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: Free swap space',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addCustomEditor({
+          id: `parent_${i}_footer_left_metric`,
+          path: `parent_${i}_footer_left_metric`,
+          name: `Card Pai ${i} - Rodapé Esquerdo: Métrica (Seletor Manual)`,
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_footer_right_label`,
+          name: `Card Pai ${i} - Rodapé Direito: Rótulo`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Nome automático do Zabbix',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addTextInput({
+          path: `parent_${i}_footer_right_item`,
+          name: `Card Pai ${i} - Rodapé Direito: Nome do Item (Zabbix)`,
+          description: `Nome ou regex do item no Zabbix (ex: Total swap space).`,
+          category: [`Card Pai ${i}`],
+          settings: {
+            placeholder: 'Ex: Total swap space',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addCustomEditor({
+          id: `parent_${i}_footer_right_metric`,
+          path: `parent_${i}_footer_right_metric`,
+          name: `Card Pai ${i} - Rodapé Direito: Métrica (Seletor Manual)`,
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i}`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+
+        // ─── Pop-up de Detalhes dos Hosts (50% da Tela) ───────────────
+        .addBooleanSwitch({
+          path: `parent_${i}_enable_popup`,
+          name: 'Habilitar Clique para Abrir Pop-up de Hosts (50% da Tela)',
+          description: 'Quando ativo, o card do Cluster ganha cursor: pointer e efeito sutil de hover na borda, abrindo o Pop-up ao clicar.',
+          defaultValue: true,
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar',
+        })
+        .addRadio({
+          path: `parent_${i}_popup_side`,
+          name: 'Lado de Abertura do Pop-up',
+          description: 'Define se o pop-up lateral desliza a partir da direita ou da esquerda da tela.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          defaultValue: 'right',
+          settings: {
+            options: [
+              { value: 'right', label: 'Direita (Padrão)' },
+              { value: 'left', label: 'Esquerda' },
+            ],
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_host_filter`,
+          name: 'Filtro de Hosts deste Cluster (Variável ou Regex)',
+          description: 'Variável do Grafana (ex: $hosts_vsan) ou Regex (ex: rshiv). O valor passa por replaceVariables automaticamente.',
+          defaultValue: '',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'ex: $hosts_vsan ou rshiv',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_host_url`,
+          name: 'URL do Dashboard Individual do Host (Botão ↗)',
+          description: 'Link com ${host} para substituição dinâmica (ex: /d/esxi-detalhe?var-host=${host}). Intervalo de tempo mantido.',
+          defaultValue: '',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'ex: /d/esxi-detalhe?var-host=${host}',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_item_status`,
+          name: 'Item 1 — Status do Host: Nome do Item (ex: ICMP ping)',
+          description: 'Nome ou regex do item no Zabbix para Status. Se vazio, usa a Query 1 abaixo ou busca automática por ping/status.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'Ex: ICMP ping',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addCustomEditor({
+          id: `parent_${i}_popup_q_status`,
+          path: `parent_${i}_popup_q_status`,
+          name: 'Query 1 — Status do Host (Seletor Manual)',
+          description: 'Selecione a Query ou campo de Status (ex: ICMP ping / Status).',
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_item_uptime`,
+          name: 'Item 2 — Uptime do Host: Nome do Item (ex: Uptime)',
+          description: 'Nome ou regex do item no Zabbix para Uptime.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'Ex: Uptime',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addCustomEditor({
+          id: `parent_${i}_popup_q_uptime`,
+          path: `parent_${i}_popup_q_uptime`,
+          name: 'Query 2 — Uptime do Host (Seletor Manual)',
+          description: 'Selecione a Query ou campo de Uptime.',
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_item_cpu_pct`,
+          name: 'Item 3 — CPU Utilização (%): Nome do Item (ex: CPU utilization)',
+          description: 'Para o Gauge e Barra de Balanceamento.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'Ex: CPU utilization',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addCustomEditor({
+          id: `parent_${i}_popup_q_cpu_pct`,
+          path: `parent_${i}_popup_q_cpu_pct`,
+          name: 'Query 3 — CPU: Utilização (%) (Seletor Manual)',
+          description: 'Para o Gauge e Barra de Balanceamento (ex: CPU usage %).',
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_item_cpu_ghz_used`,
+          name: 'Item 4 — CPU Consumo em GHz: Nome do Item (ex: CPU usage GHz)',
+          description: 'Para o gráfico Time Series de CPU.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'Ex: CPU usage GHz',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addCustomEditor({
+          id: `parent_${i}_popup_q_cpu_ghz_used`,
+          path: `parent_${i}_popup_q_cpu_ghz_used`,
+          name: 'Query 4 — CPU: Consumo em GHz (Seletor Manual)',
+          description: 'Para o gráfico Time Series de CPU (ex: CPU usage GHz).',
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_item_cpu_ghz_total`,
+          name: 'Item 5 — CPU Capacidade Total em GHz: Nome do Item (ex: Total CPU GHz)',
+          description: 'Para exibir Usado / Total GHz.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'Ex: Total CPU GHz',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addCustomEditor({
+          id: `parent_${i}_popup_q_cpu_ghz_total`,
+          path: `parent_${i}_popup_q_cpu_ghz_total`,
+          name: 'Query 5 — CPU: Capacidade Total em GHz (Seletor Manual)',
+          description: 'Para exibir Usado / Total GHz.',
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_item_ram_pct`,
+          name: 'Item 6 — RAM Utilização (%): Nome do Item (ex: Memory utilization)',
+          description: 'Para o Gauge e Barra de Balanceamento.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'Ex: Memory utilization',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addCustomEditor({
+          id: `parent_${i}_popup_q_ram_pct`,
+          path: `parent_${i}_popup_q_ram_pct`,
+          name: 'Query 6 — RAM: Utilização (%) (Seletor Manual)',
+          description: 'Para o Gauge e Barra de Balanceamento (ex: Memory usage %).',
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_item_ram_used`,
+          name: 'Item 7 — RAM Memória Usada: Nome do Item (ex: Memory used)',
+          description: 'Para o gráfico Time Series de RAM.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'Ex: Memory used',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addCustomEditor({
+          id: `parent_${i}_popup_q_ram_used`,
+          path: `parent_${i}_popup_q_ram_used`,
+          name: 'Query 7 — RAM: Memória Usada (GiB) (Seletor Manual)',
+          description: 'Para o gráfico Time Series de RAM (ex: Memory used GiB).',
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addTextInput({
+          path: `parent_${i}_popup_item_ram_total`,
+          name: 'Item 8 — RAM Memória Total: Nome do Item (ex: Total memory)',
+          description: 'Para exibir Usado / Total GiB.',
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          settings: {
+            placeholder: 'Ex: Total memory',
+          },
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
+        })
+        .addCustomEditor({
+          id: `parent_${i}_popup_q_ram_total`,
+          path: `parent_${i}_popup_q_ram_total`,
+          name: 'Query 8 — RAM: Memória Total (GiB) (Seletor Manual)',
+          description: 'Para exibir Usado / Total GiB.',
+          editor: MetricSelectorEditor,
+          settings: { cardIndex: i },
+          category: [`Card Pai ${i} - Pop-up de Detalhes (Hosts)`],
+          showIf: (o) =>
+            (o.viewMode === 'macro_cards' || (o as any).displayMode === 'macro') &&
+            (o.macroCardsCount ?? 1) >= i &&
+            o.macroCardStyle === 'dual_bar' &&
+            o[`parent_${i}_enable_popup`] !== false,
         });
 
       for (let j = 1; j <= 8; j++) {
@@ -455,7 +1063,8 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
             name: `Filho ${j} - Rótulo`,
             category: [`Card Pai ${i} - Métricas`],
             showIf: (o) => {
-              if (o.viewMode !== 'macro_cards' || (o.macroCardsCount ?? 1) < i) return false;
+              if ((o.viewMode !== 'macro_cards' && (o as any).displayMode !== 'macro') || (o.macroCardsCount ?? 1) < i) return false;
+              if ((o.macroCardStyle ?? 'default') !== 'default') return false;
               const layout = o[`mc${i}_layoutType`] || 'grid';
               const count = o[`mc${i}_childrenCount`] ?? 5;
               if (layout === 'horizontal' && j > 4) return false;
@@ -469,7 +1078,8 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(SimplePa
             editor: MetricSelectorEditor,
             category: [`Card Pai ${i} - Métricas`],
             showIf: (o) => {
-              if (o.viewMode !== 'macro_cards' || (o.macroCardsCount ?? 1) < i) return false;
+              if ((o.viewMode !== 'macro_cards' && (o as any).displayMode !== 'macro') || (o.macroCardsCount ?? 1) < i) return false;
+              if ((o.macroCardStyle ?? 'default') !== 'default') return false;
               const layout = o[`mc${i}_layoutType`] || 'grid';
               const count = o[`mc${i}_childrenCount`] ?? 5;
               if (layout === 'horizontal' && j > 4) return false;

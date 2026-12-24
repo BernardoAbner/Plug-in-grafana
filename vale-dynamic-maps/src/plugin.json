@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/developers/plugins/plugin.schema.json",
+  "type": "panel",
+  "name": "Vale Topology Map",
+  "id": "vale-topology-map-panel",
+  "info": {
+    "keywords": ["panel", "topology", "ot", "network", "vale", "zabbix", "map"],
+    "description": "Mapa interativo de topologia de rede OT (subestações, anéis REP/MRP, pontes RF e dispositivos de borda) integrado ao Zabbix.",
+    "author": {
+      "name": "Vale"
+    },
+    "logos": {
+      "small": "img/logo.svg",
+      "large": "img/logo.svg"
+    },
+    "links": [],
+    "screenshots": [],
+    "version": "%VERSION%",
+    "updated": "%TODAY%"
+  },
+  "dependencies": {
+    "grafanaDependency": ">=10.4.0",
+    "plugins": []
+  }
+}

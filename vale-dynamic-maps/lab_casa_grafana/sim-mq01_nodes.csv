@@ -1,0 +1,21 @@
+﻿node_id;hostname;label;ip;ring_id;role;x;y;coord_locked;review_status;vendor_model;is_ring_aggregator;drill_target_sala
+SIM-MQ01-CORE-01;SIM-MQ01-CORE-01;CORE-01;10.250.20.11;CORE;core;900;80;False;pending;Cisco Industrial Switch;True;sim-se01
+SIM-MQ01-DIST-01;SIM-MQ01-DIST-01;DIST-01;10.250.20.12;DIST;distribution;220;320;False;pending;Cisco IE / Stratix;True;
+SIM-MQ01-RAD-01;SIM-MQ01-RAD-01;RAD-01;10.250.20.13;RF-LINK;radio;540;240;False;confirmed;Radwin RF;False;
+SIM-MQ01-RAD-02;SIM-MQ01-RAD-02;RAD-02;10.250.20.14;RF-LINK;radio;540;380;False;confirmed;Radwin RF;False;
+SIM-MQ01-RAD-03;SIM-MQ01-RAD-03;RAD-03;10.250.20.15;RF-LINK;radio;860;240;False;confirmed;Radwin RF;False;
+SIM-MQ01-RAD-04;SIM-MQ01-RAD-04;RAD-04;10.250.20.16;RF-LINK;radio;860;380;False;confirmed;Radwin RF;False;
+SIM-MQ01-A01-SW01;SIM-MQ01-A01-SW01;A01-SW01;10.250.20.17;ANEL-01;access;120;580;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A01-SW02;SIM-MQ01-A01-SW02;A01-SW02;10.250.20.18;ANEL-01;access;120;770;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A01-SW03;SIM-MQ01-A01-SW03;A01-SW03;10.250.20.19;ANEL-01;access;120;960;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A01-SW04;SIM-MQ01-A01-SW04;A01-SW04;10.250.20.20;ANEL-01;access;120;1150;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A01-SW05;SIM-MQ01-A01-SW05;A01-SW05;10.250.20.21;ANEL-01;access;380;580;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A01-SW06;SIM-MQ01-A01-SW06;A01-SW06;10.250.20.22;ANEL-01;access;380;770;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A01-SW07;SIM-MQ01-A01-SW07;A01-SW07;10.250.20.23;ANEL-01;access;380;960;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A01-SW08;SIM-MQ01-A01-SW08;A01-SW08;10.250.20.24;ANEL-01;access;380;1150;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A02-SW01;SIM-MQ01-A02-SW01;A02-SW01;10.250.20.25;ANEL-02;access;720;580;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A02-SW02;SIM-MQ01-A02-SW02;A02-SW02;10.250.20.26;ANEL-02;access;720;770;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A02-SW03;SIM-MQ01-A02-SW03;A02-SW03;10.250.20.27;ANEL-02;access;720;960;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A02-SW04;SIM-MQ01-A02-SW04;A02-SW04;10.250.20.28;ANEL-02;access;980;580;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A02-SW05;SIM-MQ01-A02-SW05;A02-SW05;10.250.20.29;ANEL-02;access;980;770;False;pending;Cisco Industrial Switch;False;
+SIM-MQ01-A02-SW06;SIM-MQ01-A02-SW06;A02-SW06;10.250.20.30;ANEL-02;access;980;960;False;pending;Cisco Industrial Switch;False;

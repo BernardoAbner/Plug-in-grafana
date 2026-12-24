@@ -12,7 +12,6 @@ import { FilterBadgePopover, ColumnFilterConfig } from './ColumnFilterModal';
 import { css } from '@emotion/css';
 import { useStyles2, Icon, useTheme2 } from '@grafana/ui';
 import {
-  HistoryAlertIcon,
   AlertEpisode,
   getAlertEpisodes,
   formatFieldValue,
@@ -56,6 +55,7 @@ export interface MetricCellData {
   id: string;
   hostName: string;
   metricName: string;
+  refId?: string;
   field: Field;
   values: any[];
   timeValues: number[];
@@ -842,6 +842,8 @@ export const TablePanel: React.FC<Props> = ({
   });
 
   const [columnFilters, setColumnFilters] = useState<Record<string, ColumnFilterConfig>>({});
+  const [selectedHeatmapContextIndex, setSelectedHeatmapContextIndex] = useState<number>(0);
+  const [hoveredHeatmapContextIdx, setHoveredHeatmapContextIdx] = useState<number | null>(null);
 
   const handleApplyColumnFilter = useCallback((colKey: string, filter: ColumnFilterConfig | null) => {
     setColumnFilters((prev) => {
@@ -1310,6 +1312,7 @@ export const TablePanel: React.FC<Props> = ({
           id: `${df.refId || ''}_${targetField.name}_${cleanHost}_${cleanMetric}`,
           hostName: cleanHost,
           metricName: cleanMetric,
+          refId: df.refId,
           field: targetField,
           values,
           timeValues,
@@ -1764,11 +1767,6 @@ export const TablePanel: React.FC<Props> = ({
               dot={s.isActiveNow}
               size={custom.badgeSize || 'sm'}
               visualStyle={custom.badgeStyle || 'subtle'}
-              icon={
-                !s.isActiveNow && s.hasHistoricalAlert ? (
-                  <HistoryAlertIcon size={10} color={badgeColor || 'rgba(255, 255, 255, 0.65)'} />
-                ) : undefined
-              }
             />
             {renderAlertButton()}
           </div>
@@ -1850,10 +1848,12 @@ export const TablePanel: React.FC<Props> = ({
       case 'deltatrend': {
         const numVal = typeof s.lastVal === 'number' ? s.lastVal : null;
         const showDelta = custom.showDeltaValue ?? true;
-        const colorMode = custom.deltaTrendColorMode ?? 'proximity';
+        const colorMode = custom.deltaTrendColorMode ?? 'threshold';
         const deltaRefMode = custom.deltaReferenceMode || 'mean';
         const deltaComparisonDir = custom.deltaComparisonDirection || custom.thresholdComparisonMode || s.comparisonMode || 'gte';
-        const proximityPct = custom.deltaProximityPct ?? custom.deltaProximityMargin ?? 20;
+        const deltaColorValue = custom.deltaColorValue ?? false;
+        const deltaColorBadge = custom.deltaColorBadge ?? true;
+        const deltaArrowOnlyColor = custom.deltaArrowOnlyColor ?? false;
 
         // Extrai referência conforme deltaReferenceMode ('mean', 'first', 'prev')
         const validVals = (s.values || []).filter((v: any) => typeof v === 'number' && !isNaN(v));
@@ -1873,6 +1873,9 @@ export const TablePanel: React.FC<Props> = ({
           ? formatFieldValue(Math.abs(rawDelta), s.field, theme).text
           : undefined;
 
+        // Fonte direta de threshold da linha/série: field.config.thresholds com fallback para s.thresholds
+        const rowThresholds = (s.field?.config?.thresholds as NativeThresholdsConfig | undefined) ?? s.thresholds;
+
         return (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
             <DeltaTrendRenderer
@@ -1882,15 +1885,19 @@ export const TablePanel: React.FC<Props> = ({
               formattedCurrent={s.formattedLastVal.text}
               formattedDelta={formattedDelta}
               showDeltaValue={showDelta}
-              thresholds={s.thresholds}
+              field={s.field}
+              thresholds={rowThresholds}
               thresholdColor={s.corDoThreshold}
               isActiveThreshold={s.isActiveNow}
+              hasHistoricalAlert={s.hasHistoricalAlert}
               deltaReferenceMode={deltaRefMode}
               deltaValueFormat={custom.deltaValueFormat}
               deltaDeadbandPct={custom.deltaDeadbandPct}
-              deltaProximityPct={proximityPct}
               deltaComparisonDirection={deltaComparisonDir}
               deltaHighlightRelief={custom.deltaHighlightRelief}
+              deltaColorValue={deltaColorValue}
+              deltaColorBadge={deltaColorBadge}
+              deltaArrowOnlyColor={deltaArrowOnlyColor}
               useThresholdColors={useThresholdColors}
               colorMode={colorMode}
             />
@@ -2034,7 +2041,70 @@ export const TablePanel: React.FC<Props> = ({
 
   // ── 5. Modo Independente: Mapa de Calor Temporal (ISA-101) ──────────────────
   if (options.panelMode === 'heatmap') {
-    const primaryMetricName = uniqueMetrics[0];
+    // Configurações das Opções 1, 2 e 3 de Contexto (Badges)
+    const heatmapContextConfigs = [
+      {
+        index: 0,
+        label: options.heatmapContext1Label !== undefined ? options.heatmapContext1Label.trim() : 'Opção 1',
+        metricQuery: options.heatmapContext1Metric?.trim() || '',
+      },
+      {
+        index: 1,
+        label: options.heatmapContext2Label !== undefined ? options.heatmapContext2Label.trim() : 'Opção 2',
+        metricQuery: options.heatmapContext2Metric?.trim() || '',
+      },
+      {
+        index: 2,
+        label: options.heatmapContext3Label !== undefined ? options.heatmapContext3Label.trim() : 'Opção 3',
+        metricQuery: options.heatmapContext3Metric?.trim() || '',
+      },
+    ].filter((ctx) => ctx.label.length > 0);
+
+    const showContextBadges =
+      (options.heatmapEnableContexts ?? true) && heatmapContextConfigs.length > 0;
+
+    // Resolução da métrica correspondente a cada contexto
+    const resolveContextMetric = (querySetting: string, index: number): string => {
+      if (uniqueMetrics.length === 0) {
+        return '';
+      }
+      const q = querySetting.trim().toLowerCase();
+      if (q) {
+        // 1. Correspondência exata em uniqueMetrics
+        const exact = uniqueMetrics.find((m) => m.toLowerCase() === q);
+        if (exact) {
+          return exact;
+        }
+
+        // 2. Correspondência por refId (ex: 'A', 'B', 'C')
+        for (const host of Object.values(matrix)) {
+          for (const [mName, cell] of Object.entries(host)) {
+            if (cell.refId && cell.refId.toLowerCase() === q) {
+              return mName;
+            }
+          }
+        }
+
+        // 3. Correspondência parcial (contains)
+        const partial = uniqueMetrics.find((m) => m.toLowerCase().includes(q));
+        if (partial) {
+          return partial;
+        }
+      }
+
+      // 4. Fallback por índice ou primeira métrica disponível
+      if (index < uniqueMetrics.length) {
+        return uniqueMetrics[index];
+      }
+      return uniqueMetrics[0];
+    };
+
+    const activeContextConfig =
+      heatmapContextConfigs[selectedHeatmapContextIndex] || heatmapContextConfigs[0];
+    const activeMetricName = showContextBadges && activeContextConfig
+      ? resolveContextMetric(activeContextConfig.metricQuery, activeContextConfig.index)
+      : uniqueMetrics[0];
+
     const healthyBaseColor = options.heatmapBaseColor || options.heatmapHealthyColor || '#10b981';
     const healthyToneScale = getHealthyToneSteps(healthyBaseColor);
     const heatmapUseThresholds = options.heatmapUseThresholds ?? true;
@@ -2043,12 +2113,14 @@ export const TablePanel: React.FC<Props> = ({
     // Localiza a primeira célula válida para extrair os thresholds configurados do field
     let referenceCell: MetricCellData | undefined;
     for (let i = 0; i < sortedHosts.length; i++) {
-      const candidate =
-        sortedHosts[i].metrics[primaryMetricName] || Object.values(sortedHosts[i].metrics)[0];
+      const candidate = sortedHosts[i].metrics[activeMetricName];
       if (candidate) {
         referenceCell = candidate;
         break;
       }
+    }
+    if (!referenceCell && sortedHosts.length > 0) {
+      referenceCell = Object.values(sortedHosts[0].metrics)[0];
     }
 
     const rawSteps =
@@ -2083,7 +2155,7 @@ export const TablePanel: React.FC<Props> = ({
 
     const defaultMetricHeaderLabel =
       (rawZabbixItemLabel && !isGenericName(rawZabbixItemLabel) ? rawZabbixItemLabel.trim() : '') ||
-      (primaryMetricName && !isGenericName(primaryMetricName) ? primaryMetricName : '') ||
+      (activeMetricName && !isGenericName(activeMetricName) ? activeMetricName : '') ||
       (referenceCell?.metricName && !isGenericName(referenceCell.metricName) ? referenceCell.metricName : '') ||
       (referenceCell?.field?.name && !isGenericName(referenceCell.field.name) ? referenceCell.field.name : '') ||
       'Métrica';
@@ -2212,20 +2284,18 @@ export const TablePanel: React.FC<Props> = ({
                 />
               </div>
 
-              {/* Coluna 2: MÉTRICA com Filtro */}
+              {/* Coluna 2: MÉTRICA com Filtro e Seletor de Contextos (Opção 1, 2 e 3) */}
               <div
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: 6,
+                  gap: 10,
                   minWidth: 0,
                   height: '100%',
-                  cursor: primaryMetricName ? 'pointer' : 'default',
                 }}
-                onClick={() => primaryMetricName && handleSort(primaryMetricName)}
-                title={primaryMetricName ? `Clique para ordenar por ${primaryMetricName}` : undefined}
               >
+                {/* Lado Esquerdo: Filtro + Nome da Métrica + Ordenação */}
                 <div
                   style={{
                     display: 'flex',
@@ -2233,18 +2303,21 @@ export const TablePanel: React.FC<Props> = ({
                     gap: 6,
                     overflow: 'hidden',
                     minWidth: 0,
+                    cursor: activeMetricName ? 'pointer' : 'default',
                   }}
+                  onClick={() => activeMetricName && handleSort(activeMetricName)}
+                  title={activeMetricName ? `Clique para ordenar por ${activeMetricName}` : undefined}
                 >
-                  {primaryMetricName && (
+                  {activeMetricName && (
                     <div onClick={(e) => e.stopPropagation()} style={{ flexShrink: 0 }}>
                       <FilterBadgePopover
-                        colKey={primaryMetricName}
+                        colKey={activeMetricName}
                         colTitle={metricHeaderLabel}
-                        currentFilter={columnFilters[primaryMetricName]}
+                        currentFilter={columnFilters[activeMetricName]}
                         getUniqueValues={() => {
                           const valuesSet = new Set<string>();
                           sortedHosts.forEach((h) => {
-                            const s = h.metrics[primaryMetricName] || Object.values(h.metrics)[0];
+                            const s = h.metrics[activeMetricName] || Object.values(h.metrics)[0];
                             if (s && s.formattedLastVal && s.formattedLastVal.text) {
                               valuesSet.add(s.formattedLastVal.text);
                             }
@@ -2275,7 +2348,7 @@ export const TablePanel: React.FC<Props> = ({
                     >
                       {metricHeaderLabel}
                     </span>
-                    {sortConfig.column === primaryMetricName && (
+                    {sortConfig.column === activeMetricName && (
                       <Icon
                         name={sortConfig.direction === 'asc' ? 'arrow-up' : 'arrow-down'}
                         size="xs"
@@ -2284,6 +2357,79 @@ export const TablePanel: React.FC<Props> = ({
                     )}
                   </div>
                 </div>
+
+                {/* Lado Direito: Os 3 Badges de Contexto no Estilo Vitrificado / Cinza */}
+                {showContextBadges && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {heatmapContextConfigs.map((ctx, idx) => {
+                      const isSelected = selectedHeatmapContextIndex === idx;
+                      const isHovered = hoveredHeatmapContextIdx === idx;
+
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => setSelectedHeatmapContextIndex(idx)}
+                          onMouseEnter={() => setHoveredHeatmapContextIdx(idx)}
+                          onMouseLeave={() => setHoveredHeatmapContextIdx(null)}
+                          title={`Alternar para ${ctx.label}`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '2px 9px',
+                            borderRadius: '12px',
+                            fontSize: '11px',
+                            fontWeight: isSelected ? 600 : 500,
+                            color: isSelected
+                              ? '#38bdf8'
+                              : isHovered
+                              ? '#f1f5f9'
+                              : '#94a3b8',
+                            backgroundColor: isSelected
+                              ? 'rgba(56, 189, 248, 0.16)'
+                              : isHovered
+                              ? 'rgba(148, 163, 184, 0.16)'
+                              : 'rgba(148, 163, 184, 0.08)',
+                            border: isSelected
+                              ? '1px solid rgba(56, 189, 248, 0.45)'
+                              : isHovered
+                              ? '1px solid rgba(148, 163, 184, 0.35)'
+                              : '1px solid rgba(148, 163, 184, 0.20)',
+                            boxShadow: isSelected
+                              ? '0 0 8px rgba(56, 189, 248, 0.25)'
+                              : 'none',
+                            backdropFilter: isSelected ? 'blur(4px)' : 'none',
+                            cursor: 'pointer',
+                            transition: 'all 0.18s ease',
+                            userSelect: 'none',
+                          }}
+                        >
+                          {isSelected && (
+                            <span
+                              style={{
+                                width: 5,
+                                height: 5,
+                                borderRadius: '50%',
+                                backgroundColor: '#38bdf8',
+                                boxShadow: '0 0 4px #38bdf8',
+                                flexShrink: 0,
+                              }}
+                            />
+                          )}
+                          <span>{ctx.label}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Coluna 3: Espaçador do cabeçalho alinhado à coluna de Agora */}
@@ -2339,7 +2485,7 @@ export const TablePanel: React.FC<Props> = ({
             ) : (
               filteredHosts.map((host, rowIdx) => {
                 const s =
-                  host.metrics[primaryMetricName] || Object.values(host.metrics)[0];
+                  host.metrics[activeMetricName] || (uniqueMetrics.length === 1 ? Object.values(host.metrics)[0] : undefined);
                 const isEven = rowIdx % 2 === 1;
                 const rowBg = isEven ? 'rgba(0, 0, 0, 0.18)' : 'transparent';
 
@@ -2597,7 +2743,7 @@ export const TablePanel: React.FC<Props> = ({
 
               {/* Coluna 3: 'AGORA' perfeitamente alinhado verticalmente com os horários do eixo X */}
               <div
-                onClick={() => primaryMetricName && handleSort(primaryMetricName)}
+                onClick={() => activeMetricName && handleSort(activeMetricName)}
                 style={{
                   height: '16px',
                   lineHeight: '16px',
@@ -2617,7 +2763,7 @@ export const TablePanel: React.FC<Props> = ({
                 title={canBeActiveNow ? 'Clique para ordenar pelo valor de Agora' : 'Clique para ordenar pelo último valor da janela'}
               >
                 <span style={{ lineHeight: '16px' }}>{canBeActiveNow ? 'AGORA' : 'ÚLTIMO'}</span>
-                {sortConfig.column === primaryMetricName && (
+                {sortConfig.column === activeMetricName && (
                   <Icon
                     name={sortConfig.direction === 'asc' ? 'arrow-up' : 'arrow-down'}
                     size="xs"

@@ -9,12 +9,13 @@ import React, {
   useCallback,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { Field } from '@grafana/data';
 import {
   parseColorToRgba,
   estimateTypicalStepMs,
   resolveDisconnectThresholdMs,
 } from './UplotChart';
-import { NativeThresholdsConfig, DisconnectThresholdMode, ThresholdComparisonMode, ThresholdStep, DeltaValueFormat, ProgressColorMode } from '../types';
+import { NativeThresholdsConfig, DisconnectThresholdMode, ThresholdComparisonMode, DeltaValueFormat, ProgressColorMode } from '../types';
 import { getActiveNativeThreshold, resolveAlertHexColor, resolveColumnThreshold, AlertEpisode } from './SimplePanel';
 
 // ── Contexto de Isolamento Absoluto do Painel (PanelInteractionContext) ───────
@@ -665,16 +666,20 @@ export interface DeltaTrendRendererProps {
   formattedCurrent?: string;
   formattedDelta?: string;
   showDeltaValue?: boolean;
+  field?: Field;
   thresholds?: NativeThresholdsConfig;
   thresholdColor?: string;
   isActiveThreshold?: boolean;
+  hasHistoricalAlert?: boolean;
   isApproachingThreshold?: boolean;
   deltaReferenceMode?: 'mean' | 'first' | 'prev';
   deltaValueFormat?: DeltaValueFormat;
   deltaDeadbandPct?: number;
-  deltaProximityPct?: number;
   deltaComparisonDirection?: ThresholdComparisonMode;
   deltaHighlightRelief?: boolean;
+  deltaColorValue?: boolean;
+  deltaColorBadge?: boolean;
+  deltaArrowOnlyColor?: boolean;
   useThresholdColors?: boolean;
   colorMode?: 'proximity' | 'direction' | 'threshold' | 'neutral';
   style?: React.CSSProperties;
@@ -687,18 +692,21 @@ export const DeltaTrendRenderer: React.FC<DeltaTrendRendererProps> = ({
   formattedCurrent,
   formattedDelta,
   showDeltaValue = true,
+  field,
   thresholds,
   thresholdColor,
   isActiveThreshold = false,
-  isApproachingThreshold = false,
+  hasHistoricalAlert = false,
   deltaReferenceMode = 'mean',
   deltaValueFormat = 'percent',
   deltaDeadbandPct = 1,
-  deltaProximityPct = 20,
   deltaComparisonDirection = 'gte',
   deltaHighlightRelief = true,
+  deltaColorValue = false,
+  deltaColorBadge = true,
+  deltaArrowOnlyColor = false,
   useThresholdColors = true,
-  colorMode = 'proximity',
+  colorMode = 'threshold',
   style,
 }) => {
   const cur = current !== null && !isNaN(Number(current)) ? Number(current) : null;
@@ -742,153 +750,145 @@ export const DeltaTrendRenderer: React.FC<DeltaTrendRendererProps> = ({
   }
 
   // Texto da Pílula (Badge de Tendência)
-  let badgeText = '● 0%';
+  let symbolChar = '●';
+  let deltaText = '0%';
   if (isStable) {
-    badgeText = showDeltaValue === false ? '●' : (deltaValueFormat === 'absolute' ? '● 0' : '● 0%');
+    symbolChar = '●';
+    deltaText = deltaValueFormat === 'absolute' ? '0' : '0%';
   } else if (rawDelta > 0) {
-    badgeText = showDeltaValue === false ? '▲' : `▲ +${valDisp}`;
+    symbolChar = '▲';
+    deltaText = `+${valDisp}`;
   } else {
-    badgeText = showDeltaValue === false ? '▼' : `▼ -${valDisp}`;
+    symbolChar = '▼';
+    deltaText = `-${valDisp}`;
   }
 
-  // 2. Cálculo da Zona de Proximidade (20%)
+  // 2. Leitura Correta do Threshold da Linha/Série:
+  // 2.1 Fonte de Threshold da Linha (field.config.thresholds ou thresholds da série)
+  const effectiveThresholds = (field?.config?.thresholds as NativeThresholdsConfig | undefined) ?? thresholds;
+
+  // 2.2 Filtra o step Base (-Infinity, null, undefined)
+  const validSteps = (effectiveThresholds?.steps ?? [])
+    .map((s: any) => ({
+      ...s,
+      value: typeof s.value === 'number'
+        ? s.value
+        : (s.value !== null && s.value !== undefined && (s.value as any) !== '' && !isNaN(Number(s.value))
+          ? Number(s.value)
+          : NaN),
+    }))
+    .filter((s: any) => typeof s.value === 'number' && Number.isFinite(s.value))
+    .sort((a: any, b: any) => a.value - b.value);
+
+  // 2.3 Verifica se há Violação Ativa (activeStep) ou Excursão na Janela
   const compDir: ThresholdComparisonMode = deltaComparisonDirection || 'gte';
-  const proxRatio = (deltaProximityPct ?? 20) / 100;
+  const lastVal = cur;
+  let activeStep: any = null;
 
-  // Encontra firstThreshold (ignorando -Infinity / null / NaN)
-  const finiteSteps = (thresholds?.steps || []).filter(
-    (s) =>
-      s.value !== null &&
-      s.value !== undefined &&
-      (s.value as any) !== '' &&
-      Number(s.value) !== -Infinity &&
-      !isNaN(Number(s.value))
-  );
-
-  let firstThreshold: ThresholdStep | undefined;
-  if (finiteSteps.length > 0) {
+  if (lastVal !== null && validSteps.length > 0) {
     if (compDir === 'lte') {
-      const sortedLte = [...finiteSteps].sort((a, b) => Number(b.value) - Number(a.value));
-      firstThreshold = sortedLte[0];
+      // Modo <= (Quanto menor, pior): activeStep é o menor step de validSteps tal que lastVal <= step.value
+      const matchingLte = validSteps.filter((s: any) => lastVal <= s.value);
+      if (matchingLte.length > 0) {
+        activeStep = matchingLte[0];
+      }
+    } else if (compDir === 'eq') {
+      // Modo == (Igual exato): activeStep é o step tal que lastVal === step.value
+      activeStep = validSteps.find((s: any) => Math.abs(lastVal - s.value) < 1e-6) || null;
     } else {
-      const sortedGte = [...finiteSteps].sort((a, b) => Number(a.value) - Number(b.value));
-      firstThreshold = sortedGte[0];
+      // Modo >= (Quanto maior, pior — padrão): activeStep é o maior step de validSteps tal que lastVal >= step.value
+      const matchingGte = validSteps.filter((s: any) => lastVal >= s.value);
+      if (matchingGte.length > 0) {
+        activeStep = matchingGte[matchingGte.length - 1];
+      }
     }
   }
 
-  let inProximity = false;
-  if (firstThreshold && cur !== null) {
-    const fVal = Number(firstThreshold.value);
-    if (compDir === 'gte') {
-      const proximityLimit = fVal !== 0 ? fVal - Math.abs(fVal) * proxRatio : -proxRatio;
-      inProximity = cur >= proximityLimit && cur < fVal;
-    } else if (compDir === 'lte') {
-      const proximityLimit = fVal !== 0 ? fVal + Math.abs(fVal) * proxRatio : proxRatio;
-      inProximity = cur > fVal && cur <= proximityLimit;
-    }
+  // Violação Ativa: detectada por activeStep ou herdada do estado ativo da linha
+  const isViolating = Boolean(activeStep !== null || isActiveThreshold);
+  // Alerta ou Excursão na Janela
+  const hasAlertInWindow = Boolean(isViolating || hasHistoricalAlert);
+
+  // Cor do Threshold violado:
+  // Usa activeStep.color; caso não encontrado diretamente, utiliza a cor do detector da linha (thresholdColor)
+  let activeThrColor = '#F2495C';
+  if (activeStep?.color) {
+    activeThrColor = resolveAlertHexColor(activeStep.color);
+  } else if (thresholdColor) {
+    activeThrColor = resolveAlertHexColor(thresholdColor);
   }
 
-  // Avaliação de violação de threshold
-  const thrRes = (thresholds && cur !== null)
-    ? resolveColumnThreshold(cur, thresholds, compDir)
-    : undefined;
-  const isViolating = Boolean(thrRes?.isViolation || isActiveThreshold);
-  const activeThrColor = resolveAlertHexColor(thrRes?.color || thresholdColor || '#F2495C');
-  const firstThrColor = firstThreshold?.color ? resolveAlertHexColor(firstThreshold.color) : '#EAB839';
+  // 3. Matriz de Coloração (Padrão 1 — Sala de Controle Industrial ISA-101)
 
-  // 3. Matriz de Coloração Independente (Apenas se useThresholdColors !== false)
-  const neutralText = '#f8fafc';
-  const neutralBadgeText = 'rgba(248, 250, 252, 0.65)';
-  const neutralBadgeBg = 'rgba(255, 255, 255, 0.05)';
-  const neutralBadgeBorder = '1px solid rgba(255, 255, 255, 0.10)';
+  // 3.1. Cor do Número (Valor Atual lastVal):
+  // Se deltaColorValue === false (ou quando o ativo estiver saudável fora do threshold): Branco / Neutro Padrão (#f8fafc)
+  // Se deltaColorValue === true e activeStep existir (em violação): Cor exata do Threshold violado
+  let textColor = '#f8fafc';
+  if (deltaColorValue && isViolating) {
+    textColor = activeThrColor;
+  }
 
-  let textColor = neutralText;
+  // 3.2. Cor do Badge de Tendência (▲ / ▼ / ●):
+  // Estado 1 Padrão: Cinza Neutro Discreto (Ativo Saudável fora do threshold ou variação estável < 1%)
+  const neutralBadgeText = '#94a3b8';
+  const neutralBadgeBg = 'rgba(148, 163, 184, 0.12)';
+  const neutralBadgeBorder = '1px solid rgba(148, 163, 184, 0.22)';
+
   let badgeColor = neutralBadgeText;
   let badgeBg = neutralBadgeBg;
   let badgeBorder = neutralBadgeBorder;
+  let arrowColor = neutralBadgeText;
 
-  if (useThresholdColors !== false) {
-    if (isViolating) {
-      // Cenários 4 e 5: Violou limiar de threshold (Texto assume a cor do threshold)
-      textColor = activeThrColor;
-
-      const isWorsening = (compDir === 'gte' && rawDelta > 0) || (compDir === 'lte' && rawDelta < 0);
-      const isRetreating = (compDir === 'gte' && rawDelta < 0) || (compDir === 'lte' && rawDelta > 0);
-
-      if (isStable) {
-        // Estável no threshold violado (deadband): Badge Neutro Discreto
-        badgeColor = neutralBadgeText;
-        badgeBg = neutralBadgeBg;
-        badgeBorder = neutralBadgeBorder;
-      } else if (isWorsening) {
-        // Cenário 4 (No Threshold Agravando): Violou limiar e continua piorando
-        badgeColor = activeThrColor;
-        badgeBg = parseColorToRgba(activeThrColor, 0.28);
-        badgeBorder = `1px solid ${parseColorToRgba(activeThrColor, 0.50)}`;
-      } else if (isRetreating) {
-        // Cenário 5 (No Threshold Recuperando): Violou limiar, mas recuando
-        if (deltaHighlightRelief !== false) {
-          const recoveryGreen = '#4ade80';
-          badgeColor = recoveryGreen;
-          badgeBg = parseColorToRgba(recoveryGreen, 0.18);
-          badgeBorder = `1px solid ${parseColorToRgba(recoveryGreen, 0.35)}`;
-        } else {
-          badgeColor = neutralBadgeText;
-          badgeBg = neutralBadgeBg;
-          badgeBorder = neutralBadgeBorder;
-        }
-      }
-    } else if (inProximity) {
-      // Cenários 2 e 3: Na proximidade (20%), sem violar (Texto permanece neutro #f8fafc)
-      textColor = neutralText;
-
-      const isApproaching = (compDir === 'gte' && rawDelta > 0) || (compDir === 'lte' && rawDelta < 0);
-      const isRelieving = (compDir === 'gte' && rawDelta < 0) || (compDir === 'lte' && rawDelta > 0);
-
-      if (isStable) {
-        // Estável na zona de proximidade (deadband): Badge Neutro Discreto
-        badgeColor = neutralBadgeText;
-        badgeBg = neutralBadgeBg;
-        badgeBorder = neutralBadgeBorder;
-      } else if (isApproaching) {
-        // Cenário 2 (Proximidade Agravando): Indo para o limiar (Alerta Preventivo)
-        badgeColor = firstThrColor;
-        badgeBg = parseColorToRgba(firstThrColor, 0.18);
-        badgeBorder = `1px solid ${parseColorToRgba(firstThrColor, 0.35)}`;
-      } else if (isRelieving) {
-        // Cenário 3 (Proximidade Aliviando): Afastando do limiar
-        if (deltaHighlightRelief) {
-          const softGreen = '#4ade80';
-          badgeColor = softGreen;
-          badgeBg = parseColorToRgba(softGreen, 0.15);
-          badgeBorder = `1px solid ${parseColorToRgba(softGreen, 0.30)}`;
-        } else {
-          badgeColor = neutralBadgeText;
-          badgeBg = neutralBadgeBg;
-          badgeBorder = neutralBadgeBorder;
-        }
-      }
-    } else {
-      // Cenário 1 (Seguro): Fora de proximidade e sem violar
-      textColor = neutralText;
-      badgeColor = neutralBadgeText;
-      badgeBg = neutralBadgeBg;
-      badgeBorder = neutralBadgeBorder;
-    }
-  } else {
-    // useThresholdColors === false
+  if (deltaColorBadge) {
     if (colorMode === 'direction') {
       if (rawDelta > 0) {
         const upColor = '#F2495C';
         badgeColor = upColor;
         badgeBg = parseColorToRgba(upColor, 0.14);
         badgeBorder = `1px solid ${parseColorToRgba(upColor, 0.30)}`;
+        arrowColor = upColor;
       } else if (rawDelta < 0) {
-        const downColor = '#4ade80';
+        const downColor = '#34d399';
         badgeColor = downColor;
         badgeBg = parseColorToRgba(downColor, 0.14);
         badgeBorder = `1px solid ${parseColorToRgba(downColor, 0.30)}`;
+        arrowColor = downColor;
       }
+    } else if (colorMode !== 'neutral') {
+      // Padrão 1 — Sala de Controle Industrial (ISA-101)
+      // Se a variação for estável (< 1% / deadband), permanece no Estado 1: Cinza Neutro Discreto
+      if (!isStable) {
+        const isWorsening =
+          (compDir === 'gte' && rawDelta > 0) ||
+          (compDir === 'lte' && rawDelta < 0) ||
+          compDir === 'eq';
+        const isRelieving =
+          (compDir === 'gte' && rawDelta < 0) ||
+          (compDir === 'lte' && rawDelta > 0);
+
+        if (isViolating && isWorsening) {
+          // Estado 2: Em Alerta / No Threshold + PIORANDO (Agravando)
+          badgeColor = activeThrColor;
+          badgeBg = parseColorToRgba(activeThrColor, 0.22);
+          badgeBorder = `1px solid ${parseColorToRgba(activeThrColor, 0.65)}`;
+          arrowColor = activeThrColor;
+        } else if (hasAlertInWindow && isRelieving) {
+          // Estado 3: Em Alerta / Com Excursão na Janela + MELHORANDO (Aliviando)
+          if (deltaHighlightRelief !== false) {
+            badgeColor = '#34d399';
+            badgeBg = 'rgba(16, 185, 129, 0.16)';
+            badgeBorder = '1px solid rgba(16, 185, 129, 0.45)';
+            arrowColor = '#34d399';
+          } else {
+            badgeColor = neutralBadgeText;
+            badgeBg = neutralBadgeBg;
+            badgeBorder = neutralBadgeBorder;
+            arrowColor = neutralBadgeText;
+          }
+        }
+        // Caso contrário (ex: saudável fora do threshold): permanece no Estado 1 (Cinza Neutro Discreto)
+      }
+      // Se isStable for true: permanece no Estado 1 (Cinza Neutro Discreto)
     }
   }
 
@@ -920,20 +920,36 @@ export const DeltaTrendRenderer: React.FC<DeltaTrendRendererProps> = ({
           display: 'inline-flex',
           alignItems: 'center',
           gap: 2,
-          padding: '1px 5px',
+          padding: deltaArrowOnlyColor ? '1px 6px' : '1px 5px',
           borderRadius: 9999,
           fontSize: '9.5px',
           fontWeight: 500,
-          backgroundColor: badgeBg,
-          border: badgeBorder,
-          color: badgeColor,
+          backgroundColor: deltaArrowOnlyColor ? 'transparent' : badgeBg,
+          border: deltaArrowOnlyColor ? '1px solid rgba(148, 163, 184, 0.32)' : badgeBorder,
+          color: deltaArrowOnlyColor ? '#f8fafc' : badgeColor,
           whiteSpace: 'nowrap',
           lineHeight: '13px',
           fontVariantNumeric: 'tabular-nums',
           transition: 'background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease',
         }}
       >
-        {badgeText}
+        <span
+          style={{
+            color: deltaArrowOnlyColor ? arrowColor : 'inherit',
+            fontWeight: 700,
+            fontSize: '9.5px',
+            lineHeight: 1,
+            display: 'inline-flex',
+            alignItems: 'center',
+          }}
+        >
+          {symbolChar}
+        </span>
+        {showDeltaValue !== false && (
+          <span style={{ color: deltaArrowOnlyColor ? '#f8fafc' : 'inherit' }}>
+            {deltaText}
+          </span>
+        )}
       </span>
     </div>
   );

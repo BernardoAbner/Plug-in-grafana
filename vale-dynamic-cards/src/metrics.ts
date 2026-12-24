@@ -135,26 +135,38 @@ function getSavedSourceCandidateNames(source: MetricSource): string[] {
 export function matchMetric(available: AvailableMetric[], savedSource?: MetricSource): AvailableMetric | undefined {
   if (!savedSource) return undefined;
   if (!available || available.length === 0) return undefined;
-  
+
+  const targetRefId = savedSource.refId?.trim().toUpperCase();
+
+  // REGRA DE OURO DE PRODUÇÃO: Se a fonte salva possui refId (ex: 'A'),
+  // NUNCA casar com métricas de outra Query (ex: 'B'), mesmo se a query A não retornar dados no período!
+  const scopedAvailable = targetRefId
+    ? available.filter((item) => item.source.refId?.toUpperCase() === targetRefId)
+    : available;
+
+  if (scopedAvailable.length === 0) {
+    return undefined;
+  }
+
   // 1. Match exato com todas as chaves (refId, frameName, occurrences, fieldName)
-  const exact = available.find(item => sourceKey(item.source) === sourceKey(savedSource));
+  const exact = scopedAvailable.find(item => sourceKey(item.source) === sourceKey(savedSource));
   if (exact) return exact;
 
   const savedNames = getSavedSourceCandidateNames(savedSource);
 
   // 2. Match por refId + Nome Canônico (resolve sufixos de trends tipo [avg], (avg), etc.)
-  if (savedSource.refId && savedNames.length > 0) {
-    const byRefAndName = available.find(item => {
-      if (item.source.refId !== savedSource.refId) return false;
+  if (savedNames.length > 0) {
+    const byRefAndName = scopedAvailable.find(item => {
+      if (targetRefId && item.source.refId?.toUpperCase() !== targetRefId) return false;
       const candidateNames = getMetricCandidateNames(item);
       return savedNames.some(sName => candidateNames.some(cName => namesMatch(sName, cName)));
     });
     if (byRefAndName) return byRefAndName;
   }
 
-  // 3. Match por Nome Canônico Global (independente de refId)
-  if (savedNames.length > 0) {
-    const byName = available.find(item => {
+  // 3. Match por Nome Canônico Global (apenas se a fonte salva NÃO possui refId definido)
+  if (!targetRefId && savedNames.length > 0) {
+    const byName = scopedAvailable.find(item => {
       const candidateNames = getMetricCandidateNames(item);
       return savedNames.some(sName => candidateNames.some(cName => namesMatch(sName, cName)));
     });
@@ -163,22 +175,24 @@ export function matchMetric(available: AvailableMetric[], savedSource?: MetricSo
 
   // 4. Match por refId + nome do frame literal ou displayName
   if (savedSource.frameName) {
-    const byRefAndFrameName = available.find(item =>
-      item.source.refId === savedSource.refId &&
+    const byRefAndFrameName = scopedAvailable.find(item =>
+      (!targetRefId || item.source.refId?.toUpperCase() === targetRefId) &&
       (item.source.frameName === savedSource.frameName || item.frame.name === savedSource.frameName) &&
       (item.source.fieldName === savedSource.fieldName || areEquivalentFieldNames(item.source.fieldName, savedSource.fieldName))
     );
     if (byRefAndFrameName) return byRefAndFrameName;
 
-    const byFrameOnly = available.find(item =>
-      item.source.frameName === savedSource.frameName || item.frame.name === savedSource.frameName
-    );
-    if (byFrameOnly) return byFrameOnly;
+    if (!targetRefId) {
+      const byFrameOnly = scopedAvailable.find(item =>
+        item.source.frameName === savedSource.frameName || item.frame.name === savedSource.frameName
+      );
+      if (byFrameOnly) return byFrameOnly;
 
-    const byLabel = available.find(item =>
-      item.label === savedSource.frameName || (savedSource.frameName ? item.label.includes(savedSource.frameName) : false)
-    );
-    if (byLabel) return byLabel;
+      const byLabel = scopedAvailable.find(item =>
+        item.label === savedSource.frameName || (savedSource.frameName ? item.label.includes(savedSource.frameName) : false)
+      );
+      if (byLabel) return byLabel;
+    }
 
     // Se a métrica salva possui um frameName específico (ou nome canônico identificado),
     // NÃO devemos cair em fallbacks genéricos por refId/fieldName ("Value"), pois em queries
@@ -194,9 +208,9 @@ export function matchMetric(available: AvailableMetric[], savedSource?: MetricSo
   }
 
   // 5. Match por refId + fieldName equivalente na mesma ocorrência (apenas quando sem frameName específico)
-  if (savedSource.refId) {
-    const byRefAndField = available.find(item => 
-      item.source.refId === savedSource.refId && 
+  if (targetRefId) {
+    const byRefAndField = scopedAvailable.find(item => 
+      item.source.refId?.toUpperCase() === targetRefId && 
       (item.source.fieldName === savedSource.fieldName || areEquivalentFieldNames(item.source.fieldName, savedSource.fieldName)) &&
       item.source.frameOccurrence === savedSource.frameOccurrence &&
       !item.source.frameName && !item.frame.name
@@ -205,9 +219,9 @@ export function matchMetric(available: AvailableMetric[], savedSource?: MetricSo
   }
 
   // 6. Fallback final: apenas se nem a métrica salva nem os candidatos possuírem nome identificador
-  if (savedSource.refId) {
-    const unnamedSameRef = available.filter(
-      item => item.source.refId === savedSource.refId && !item.source.frameName && !item.frame.name
+  if (targetRefId) {
+    const unnamedSameRef = scopedAvailable.filter(
+      item => item.source.refId?.toUpperCase() === targetRefId && !item.source.frameName && !item.frame.name
     );
     if (unnamedSameRef.length === 1) {
       return unnamedSameRef[0];

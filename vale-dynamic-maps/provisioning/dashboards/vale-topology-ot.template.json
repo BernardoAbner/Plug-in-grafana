@@ -1,0 +1,152 @@
+{
+  "uid": "vale-topology-ot-map",
+  "title": "Vale OT — Mapa e Topologia de Rede",
+  "tags": ["vale", "ot", "topology", "zabbix"],
+  "timezone": "browser",
+  "schemaVersion": 40,
+  "version": 1,
+  "refresh": "30s",
+  "editable": true,
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "sala",
+        "label": "Sala / Subestação",
+        "type": "custom",
+        "query": "sim-se01,sim-mq01",
+        "current": {
+          "selected": true,
+          "text": "sim-se01",
+          "value": "sim-se01"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "sim-se01",
+            "value": "sim-se01"
+          },
+          {
+            "selected": false,
+            "text": "sim-mq01",
+            "value": "sim-mq01"
+          }
+        ],
+        "includeAll": false,
+        "multi": false,
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "vale-topology-map-panel",
+      "title": "Topologia OT — ${sala}",
+      "gridPos": {
+        "h": 24,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "datasource": {
+        "type": "datasource",
+        "uid": "-- Mixed --"
+      },
+      "options": {
+        "defaultTheme": "dark",
+        "salaVariableName": "sala",
+        "switchDrilldownUrl": "/d/switch-detalhes?var-hostname=${hostname}",
+        "showMinimap": true,
+        "showGrid": true,
+        "trafficWarnPct": 70,
+        "trafficCritPct": 85,
+        "nodesQueryRefId": "A",
+        "edgesQueryRefId": "B",
+        "edgeDevicesQueryRefId": "C"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "__INFINITY_UID__"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "__TOPOLOGY_BASE_URL__/topology/${sala}/nodes",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "",
+          "columns": []
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "__INFINITY_UID__"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "__TOPOLOGY_BASE_URL__/topology/${sala}/edges",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "",
+          "columns": []
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "yesoreyeram-infinity-datasource",
+            "uid": "__INFINITY_UID__"
+          },
+          "type": "json",
+          "source": "url",
+          "format": "table",
+          "parser": "backend",
+          "url": "__TOPOLOGY_BASE_URL__/topology/${sala}/edge_devices",
+          "url_options": {
+            "method": "GET",
+            "data": ""
+          },
+          "root_selector": "",
+          "columns": []
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "__ZABBIX_UID__"
+          },
+          "queryType": "0",
+          "resultFormat": "time_series",
+          "group": {
+            "filter": "__ZABBIX_GROUP__"
+          },
+          "host": {
+            "filter": "/.*/"
+          },
+          "item": {
+            "filter": "/(ICMP ping|ICMP loss|ICMP response time|SNMP agent availability|Uptime|CPU utilization|Memory utilization|Temperature|Bits received|Bits sent|Operational status|Speed|Duplex status|errors|discarded|RF RSSI|RF SNR)/"
+          },
+          "options": {
+            "showDisabledItems": false,
+            "skipEmptyValues": true,
+            "disableDataAlignment": false
+          }
+        }
+      ]
+    }
+  ]
+}

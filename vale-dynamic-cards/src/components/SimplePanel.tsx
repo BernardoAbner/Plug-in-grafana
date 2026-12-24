@@ -6,9 +6,7 @@ import { css, cx } from '@emotion/css';
 import { useStyles2, Icon, IconName, useTheme2 } from '@grafana/ui';
 import { PanelDataErrorView } from '@grafana/runtime';
 import { NestedGroupPanel } from './NestedGroupPanel';
-
-
-
+import { DualProgressMacroCard } from './DualProgressMacroCard';
 
 interface Props extends PanelProps<SimpleOptions> {}
 
@@ -16,7 +14,7 @@ interface Props extends PanelProps<SimpleOptions> {}
 const DEFAULT_COLOR = '#00B59B';
 
 /** Resolve nomes de cor do Grafana (ex.: 'green', 'semi-dark-red') para um valor CSS utilizável. */
-function resolveColor(theme: GrafanaTheme2, color: string | undefined, fallback: string = DEFAULT_COLOR): string {
+export function resolveColor(theme: GrafanaTheme2, color: string | undefined, fallback: string = DEFAULT_COLOR): string {
   // Intercepta a cor legada que foi injetada no JSON do dashboard e atualiza automaticamente
   if (!color || color.toUpperCase() === '#32D1A7') {
     return fallback;
@@ -38,7 +36,7 @@ const CARD_ICON_FALLBACKS: Record<string, IconName> = {
   radio: 'rss',
 };
 
-function resolveCardIconName(icon: string): IconName {
+export function resolveCardIconName(icon: string): IconName {
   if (CARD_ICON_FALLBACKS[icon]) {
     return CARD_ICON_FALLBACKS[icon];
   }
@@ -77,7 +75,7 @@ function getChildGridSpan(idx: number, total: number): number {
  * - contained: fundo vitrificado (glass) na mesma cor do ícone, em tom mais claro e translúcido.
  * - clean: sem fundo.
  */
-function getIconContainerStyle(
+export function getIconContainerStyle(
   iconStyle: 'contained' | 'clean',
   color: string,
   size: number,
@@ -119,7 +117,7 @@ export const THEME_COLORS: Record<CardTheme, { accent: string; glow: string }> =
 /**
  * Formata o valor respeitando a configuração escolhida no painel.
  */
-function formatFieldValue(raw: unknown, field: Field, theme: GrafanaTheme2): { text: string; color?: string } {
+export function formatFieldValue(raw: unknown, field: Field, theme: GrafanaTheme2): { text: string; color?: string } {
   const customCfg = (field.config?.custom ?? {}) as any;
   const unitToUse = customCfg.customUnit && customCfg.customUnit !== 'none' ? customCfg.customUnit : field.config.unit;
   const decimalsToUse =
@@ -142,7 +140,7 @@ function formatFieldValue(raw: unknown, field: Field, theme: GrafanaTheme2): { t
   return { text: formattedValueToString(display), color: display.color };
 }
 
-function getExceededColor(field: Field | undefined, displayColor: string | undefined, theme: GrafanaTheme2): string | undefined {
+export function getExceededColor(field: Field | undefined, displayColor: string | undefined, theme: GrafanaTheme2): string | undefined {
   if (!field || !displayColor) return undefined;
   const steps = field.config?.thresholds?.steps;
   if (!steps || steps.length === 0) return undefined;
@@ -160,7 +158,7 @@ function getExceededColor(field: Field | undefined, displayColor: string | undef
   return displayColor;
 }
 
-function isHealthy(value: unknown): boolean {
+export function isHealthy(value: unknown): boolean {
   if (typeof value === 'number') {
     return value > 0;
   }
@@ -782,8 +780,15 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
       const icon = options[`mc${i}_icon`] || 'server';
       const iconStyle = options[`mc${i}_iconStyle`] || 'contained';
       
+      const cardQueryRef = options.macroCardStyle === 'dual_bar'
+        ? (options[`parent_${i}_query_ref`] as string)?.trim().toUpperCase()
+        : undefined;
+      const cardAvailable = cardQueryRef
+        ? availableMetrics.filter((m) => m.source.refId?.toUpperCase() === cardQueryRef)
+        : availableMetrics;
+
       const source = options[`mc${i}_statusSource`] as MetricSource | undefined;
-      const metric = matchMetric(availableMetrics, source);
+      const metric = matchMetric(cardAvailable, source);
       
       const noDataColor = theme.isDark ? '#8e96a5' : '#6e7687';
       let statusColor = accent;
@@ -868,207 +873,225 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
       >
         <div className={isSingleCardPanel ? styles.gridPaisSingle : styles.gridPais}>
           {macroCardsConfig.map((card) => {
-            const hasParentViolation = card.hasViolation;
-            const applyParentBg = (parentThresholdTarget === 'background' || parentThresholdTarget === 'both') && hasParentViolation;
-            const applyParentIcon = parentThresholdTarget === 'icon' || parentThresholdTarget === 'both';
-            
-            const parentBgColor = card.statusColor;
-            const parentIconColor = applyParentIcon ? card.statusColor : accent;
-            
-            const configuredChildren = card.children.filter((c) => c.hasConfig).length;
-            const isSingleChild = configuredChildren === 1 || card.children.length === 1;
-            const hasHeader = options.showParentHeader !== false;
+            const isDualBar = options.macroCardStyle === 'dual_bar';
 
-            return (
-              <div
-                key={card.id}
-                className={styles.paiCard}
-                style={{
-                  padding: !hasHeader && isSingleChild ? '6px 10px' : isSingleChild ? '8px 10px' : hasHeader ? '10px 12px' : '8px 10px',
-                  gap: hasHeader ? '6px' : '0px',
-                  height: '100%',
-                  justifyContent: !hasHeader && isSingleChild ? 'center' : 'flex-start',
-                  boxSizing: 'border-box',
-                  ...(applyParentBg ? {
-                    backgroundColor: `color-mix(in srgb, ${parentBgColor} 8%, transparent)`,
-                    boxShadow: `inset 0 0 10px color-mix(in srgb, ${parentBgColor} 15%, transparent)`,
-                    border: `1px solid color-mix(in srgb, ${parentBgColor} 20%, transparent)`,
-                    backgroundImage: 'none',
-                  } : {})
-                }}
-              >
-                {hasHeader && (
-                  <div className={styles.paiHeader}>
-                    <div style={getIconContainerStyle(card.iconStyle, parentIconColor, 28, 6)}>
-                      <Icon name={card.icon} size={card.iconStyle === 'clean' ? 'md' : 'sm'} />
+            if (isDualBar) {
+              return (
+                <DualProgressMacroCard
+                  key={card.id}
+                  index={card.id}
+                  card={card}
+                  options={options}
+                  data={data}
+                  availableMetrics={availableMetrics}
+                  accent={accent}
+                  theme={theme}
+                  replaceVariables={replaceVariables}
+                />
+              );
+            } else {
+              const hasParentViolation = card.hasViolation;
+              const applyParentBg = (parentThresholdTarget === 'background' || parentThresholdTarget === 'both') && hasParentViolation;
+              const applyParentIcon = parentThresholdTarget === 'icon' || parentThresholdTarget === 'both';
+              
+              const parentBgColor = card.statusColor;
+              const parentIconColor = applyParentIcon ? card.statusColor : accent;
+              
+              const configuredChildren = card.children.filter((c) => c.hasConfig).length;
+              const isSingleChild = configuredChildren === 1 || card.children.length === 1;
+              const hasHeader = options.showParentHeader !== false;
+
+              return (
+                <div
+                  key={card.id}
+                  className={styles.paiCard}
+                  style={{
+                    padding: !hasHeader && isSingleChild ? '6px 10px' : isSingleChild ? '8px 10px' : hasHeader ? '10px 12px' : '8px 10px',
+                    gap: hasHeader ? '6px' : '0px',
+                    height: '100%',
+                    justifyContent: !hasHeader && isSingleChild ? 'center' : 'flex-start',
+                    boxSizing: 'border-box',
+                    ...(applyParentBg ? {
+                      backgroundColor: `color-mix(in srgb, ${parentBgColor} 8%, transparent)`,
+                      boxShadow: `inset 0 0 10px color-mix(in srgb, ${parentBgColor} 15%, transparent)`,
+                      border: `1px solid color-mix(in srgb, ${parentBgColor} 20%, transparent)`,
+                      backgroundImage: 'none',
+                    } : {})
+                  }}
+                >
+                  {hasHeader && (
+                    <div className={styles.paiHeader}>
+                      <div style={getIconContainerStyle(card.iconStyle, parentIconColor, 28, 6)}>
+                        <Icon name={card.icon} size={card.iconStyle === 'clean' ? 'md' : 'sm'} />
+                      </div>
+                      <div className={styles.paiTitleWrap}>
+                        <div className={cx(styles.paiTitle, styles.textEllipsis)}>{card.title}</div>
+                        {card.subtitle && <div className={cx(styles.paiSubtitle, styles.textEllipsis)}>{card.subtitle}</div>}
+                      </div>
+                      <div
+                        className={styles.paiStatusBadge}
+                        style={{
+                          backgroundColor: `color-mix(in srgb, ${card.statusColor} 15%, transparent)`,
+                          color: card.statusColor,
+                          border: `1px solid color-mix(in srgb, ${card.statusColor} 40%, transparent)`,
+                        }}
+                      >
+                        {card.statusText}
+                      </div>
                     </div>
-                    <div className={styles.paiTitleWrap}>
-                      <div className={cx(styles.paiTitle, styles.textEllipsis)}>{card.title}</div>
-                      {card.subtitle && <div className={cx(styles.paiSubtitle, styles.textEllipsis)}>{card.subtitle}</div>}
+                  )}
+
+                  {card.layoutType === 'horizontal' ? (
+                    <div className={styles.horizontalGrid} style={{ marginTop: hasHeader ? '6px' : '0px' }}>
+                      {card.children.map((child) => {
+                        if (!child.hasConfig) {
+                          return <div key={child.id} className={styles.horizontalChild} />;
+                        }
+
+                        const hasChildViolation = Boolean(child.thresholdColor);
+                        const applyChildBg = childThresholdTarget === 'background' || childThresholdTarget === 'both';
+                        const applyChildValue = childThresholdTarget === 'value' || childThresholdTarget === 'both';
+
+                        const baseValueColor = theme.isDark ? '#f4f6fb' : theme.colors.text.primary;
+                        const childValueColor = applyChildValue ? (child.thresholdColor || baseValueColor) : baseValueColor;
+                        
+                        const typoStyle = getDynamicSubMetricStyle(child.displayValue, options.subMetricFontSize);
+
+                        const childBgStyle: React.CSSProperties = (applyChildBg && hasChildViolation)
+                          ? {
+                              backgroundColor: `color-mix(in srgb, ${child.thresholdColor} 8%, transparent)`,
+                              boxShadow: `inset 0 0 10px color-mix(in srgb, ${child.thresholdColor} 15%, transparent)`,
+                              border: `1px solid color-mix(in srgb, ${child.thresholdColor} 20%, transparent)`,
+                            }
+                          : {
+                              backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.04)',
+                            };
+
+                        return (
+                          <div 
+                            key={child.id} 
+                            className={styles.horizontalChild}
+                            style={childBgStyle}
+                          >
+                            <div 
+                              className={styles.horizontalLabel} 
+                              style={getAdaptiveLabelStyle(child.label)}
+                              title={child.label}
+                            >
+                              {child.label}
+                            </div>
+                            <div 
+                              className={styles.horizontalValue}
+                              style={{ color: childValueColor, ...typoStyle }}
+                            >
+                              {child.displayValue}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                    <div
-                      className={styles.paiStatusBadge}
-                      style={{
-                        backgroundColor: `color-mix(in srgb, ${card.statusColor} 15%, transparent)`,
-                        color: card.statusColor,
-                        border: `1px solid color-mix(in srgb, ${card.statusColor} 40%, transparent)`,
-                      }}
-                    >
-                      {card.statusText}
+                  ) : isSingleChild && !hasHeader ? (
+                    <div className={styles.filhosGridSingle}>
+                      {card.children.map((child) => {
+                        const hasChildViolation = Boolean(child.thresholdColor);
+                        const applyChildBg = childThresholdTarget === 'background' || childThresholdTarget === 'both';
+                        const applyChildValue = childThresholdTarget === 'value' || childThresholdTarget === 'both';
+
+                        const baseValueColor = theme.isDark ? '#f4f6fb' : theme.colors.text.primary;
+                        const childValueColor = applyChildValue ? (child.thresholdColor || baseValueColor) : baseValueColor;
+
+                        const childBgStyle: React.CSSProperties = (applyChildBg && hasChildViolation)
+                          ? {
+                              backgroundColor: `color-mix(in srgb, ${child.thresholdColor} 8%, transparent)`,
+                              boxShadow: `inset 0 0 10px color-mix(in srgb, ${child.thresholdColor} 15%, transparent)`,
+                              border: `1px solid color-mix(in srgb, ${child.thresholdColor} 20%, transparent)`,
+                              borderRadius: '6px',
+                              padding: '6px 10px',
+                            }
+                          : {};
+
+                        return (
+                          <div 
+                            key={child.id} 
+                            className={styles.filhoCardSingle}
+                            style={childBgStyle}
+                          >
+                            <div 
+                              className={cx(styles.filhoLabel, styles.textEllipsis)} 
+                              style={getAdaptiveLabelStyle(child.label)}
+                              title={child.label}
+                            >
+                              {child.label}
+                            </div>
+                            <div 
+                              className={styles.filhoValueSingle}
+                              style={{ color: childValueColor }}
+                            >
+                              {child.displayValue}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  </div>
-                )}
+                  ) : (
+                    <div className={styles.filhosGrid} style={{ marginTop: hasHeader ? '6px' : '0px' }}>
+                      {card.children.map((child, idx) => {
+                        const span = getChildGridSpan(idx, card.children.length);
+                        const isDestaque = idx < 2 || span >= 3;
+                        const cardStyle = cx(styles.filhoCard, css`grid-column: span ${span};`);
 
-                {card.layoutType === 'horizontal' ? (
-                  <div className={styles.horizontalGrid} style={{ marginTop: hasHeader ? '6px' : '0px' }}>
-                    {card.children.map((child) => {
-                      if (!child.hasConfig) {
-                        return <div key={child.id} className={styles.horizontalChild} />;
-                      }
+                        if (!child.hasConfig) {
+                          return <div key={child.id} className={cardStyle} />;
+                        }
 
-                      const hasChildViolation = Boolean(child.thresholdColor);
-                      const applyChildBg = childThresholdTarget === 'background' || childThresholdTarget === 'both';
-                      const applyChildValue = childThresholdTarget === 'value' || childThresholdTarget === 'both';
+                        const hasChildViolation = Boolean(child.thresholdColor);
+                        const applyChildBg = childThresholdTarget === 'background' || childThresholdTarget === 'both';
+                        const applyChildValue = childThresholdTarget === 'value' || childThresholdTarget === 'both';
 
-                      const baseValueColor = theme.isDark ? '#f4f6fb' : theme.colors.text.primary;
-                      const childValueColor = applyChildValue ? (child.thresholdColor || baseValueColor) : baseValueColor;
-                      
-                      const typoStyle = getDynamicSubMetricStyle(child.displayValue, options.subMetricFontSize);
+                        const baseValueColor = theme.isDark ? '#f4f6fb' : theme.colors.text.primary;
+                        const childValueColor = applyChildValue ? (child.thresholdColor || baseValueColor) : baseValueColor;
+                        
+                        const typoStyle = getDynamicSubMetricStyle(child.displayValue, options.subMetricFontSize);
 
-                      const childBgStyle: React.CSSProperties = (applyChildBg && hasChildViolation)
-                        ? {
-                            backgroundColor: `color-mix(in srgb, ${child.thresholdColor} 8%, transparent)`,
-                            boxShadow: `inset 0 0 10px color-mix(in srgb, ${child.thresholdColor} 15%, transparent)`,
-                            border: `1px solid color-mix(in srgb, ${child.thresholdColor} 20%, transparent)`,
-                          }
-                        : {
-                            backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                            border: '1px solid rgba(255, 255, 255, 0.04)',
-                          };
+                        const childBgStyle: React.CSSProperties = (applyChildBg && hasChildViolation)
+                          ? {
+                              backgroundColor: `color-mix(in srgb, ${child.thresholdColor} 8%, transparent)`,
+                              boxShadow: `inset 0 0 10px color-mix(in srgb, ${child.thresholdColor} 15%, transparent)`,
+                              border: `1px solid color-mix(in srgb, ${child.thresholdColor} 20%, transparent)`,
+                            }
+                          : {
+                              backgroundColor: 'rgba(255, 255, 255, 0.03)',
+                              border: '1px solid rgba(255, 255, 255, 0.04)',
+                            };
 
-                      return (
-                        <div 
-                          key={child.id} 
-                          className={styles.horizontalChild}
-                          style={childBgStyle}
-                        >
+                        return (
                           <div 
-                            className={styles.horizontalLabel} 
-                            style={getAdaptiveLabelStyle(child.label)}
-                            title={child.label}
+                            key={child.id} 
+                            className={cardStyle}
+                            style={childBgStyle}
                           >
-                            {child.label}
+                            <div 
+                              className={cx(styles.filhoLabel, styles.textEllipsis)} 
+                              style={getAdaptiveLabelStyle(child.label)}
+                              title={child.label}
+                            >
+                              {child.label}
+                            </div>
+                            <div 
+                              className={isDestaque ? styles.filhoValueDestaque : styles.filhoValueNormal}
+                              style={isDestaque ? { color: childValueColor } : { color: childValueColor, ...typoStyle }}
+                            >
+                              {child.displayValue}
+                            </div>
                           </div>
-                          <div 
-                            className={styles.horizontalValue}
-                            style={{ color: childValueColor, ...typoStyle }}
-                          >
-                            {child.displayValue}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : isSingleChild && !hasHeader ? (
-                  <div className={styles.filhosGridSingle}>
-                    {card.children.map((child) => {
-                      const hasChildViolation = Boolean(child.thresholdColor);
-                      const applyChildBg = childThresholdTarget === 'background' || childThresholdTarget === 'both';
-                      const applyChildValue = childThresholdTarget === 'value' || childThresholdTarget === 'both';
-
-                      const baseValueColor = theme.isDark ? '#f4f6fb' : theme.colors.text.primary;
-                      const childValueColor = applyChildValue ? (child.thresholdColor || baseValueColor) : baseValueColor;
-
-                      const childBgStyle: React.CSSProperties = (applyChildBg && hasChildViolation)
-                        ? {
-                            backgroundColor: `color-mix(in srgb, ${child.thresholdColor} 8%, transparent)`,
-                            boxShadow: `inset 0 0 10px color-mix(in srgb, ${child.thresholdColor} 15%, transparent)`,
-                            border: `1px solid color-mix(in srgb, ${child.thresholdColor} 20%, transparent)`,
-                            borderRadius: '6px',
-                            padding: '6px 10px',
-                          }
-                        : {};
-
-                      return (
-                        <div 
-                          key={child.id} 
-                          className={styles.filhoCardSingle}
-                          style={childBgStyle}
-                        >
-                          <div 
-                            className={cx(styles.filhoLabel, styles.textEllipsis)} 
-                            style={getAdaptiveLabelStyle(child.label)}
-                            title={child.label}
-                          >
-                            {child.label}
-                          </div>
-                          <div 
-                            className={styles.filhoValueSingle}
-                            style={{ color: childValueColor }}
-                          >
-                            {child.displayValue}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className={styles.filhosGrid} style={{ marginTop: hasHeader ? '6px' : '0px' }}>
-                    {card.children.map((child, idx) => {
-                      const span = getChildGridSpan(idx, card.children.length);
-                      const isDestaque = idx < 2 || span >= 3;
-                      const cardStyle = cx(styles.filhoCard, css`grid-column: span ${span};`);
-
-                      if (!child.hasConfig) {
-                        return <div key={child.id} className={cardStyle} />;
-                      }
-
-                      const hasChildViolation = Boolean(child.thresholdColor);
-                      const applyChildBg = childThresholdTarget === 'background' || childThresholdTarget === 'both';
-                      const applyChildValue = childThresholdTarget === 'value' || childThresholdTarget === 'both';
-
-                      const baseValueColor = theme.isDark ? '#f4f6fb' : theme.colors.text.primary;
-                      const childValueColor = applyChildValue ? (child.thresholdColor || baseValueColor) : baseValueColor;
-                      
-                      const typoStyle = getDynamicSubMetricStyle(child.displayValue, options.subMetricFontSize);
-
-                      const childBgStyle: React.CSSProperties = (applyChildBg && hasChildViolation)
-                        ? {
-                            backgroundColor: `color-mix(in srgb, ${child.thresholdColor} 8%, transparent)`,
-                            boxShadow: `inset 0 0 10px color-mix(in srgb, ${child.thresholdColor} 15%, transparent)`,
-                            border: `1px solid color-mix(in srgb, ${child.thresholdColor} 20%, transparent)`,
-                          }
-                        : {
-                            backgroundColor: 'rgba(255, 255, 255, 0.03)',
-                            border: '1px solid rgba(255, 255, 255, 0.04)',
-                          };
-
-                      return (
-                        <div 
-                          key={child.id} 
-                          className={cardStyle}
-                          style={childBgStyle}
-                        >
-                          <div 
-                            className={cx(styles.filhoLabel, styles.textEllipsis)} 
-                            style={getAdaptiveLabelStyle(child.label)}
-                            title={child.label}
-                          >
-                            {child.label}
-                          </div>
-                          <div 
-                            className={isDestaque ? styles.filhoValueDestaque : styles.filhoValueNormal}
-                            style={isDestaque ? { color: childValueColor } : { color: childValueColor, ...typoStyle }}
-                          >
-                            {child.displayValue}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            }
           })}
         </div>
       </div>

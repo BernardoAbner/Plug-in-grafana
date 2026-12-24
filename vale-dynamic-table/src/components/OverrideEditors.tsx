@@ -15,7 +15,6 @@ import {
   ProgressHeight,
   ProgressColorMode,
   ThresholdComparisonMode,
-  DeltaValueFormat,
 } from '../types';
 
 // ─── Estilos utilitários compartilhados para os cards de Aba em Overrides ─────
@@ -746,28 +745,15 @@ export const TextOverrideEditor: React.FC<StandardEditorProps<TextOverrideConfig
 // 5. ABA COMPLETA: TENDÊNCIA DELTA (VS MÉDIA)
 // ═══════════════════════════════════════════════════════════════════════════════
 
-const DELTA_COLOR_MODE_OPTIONS: Array<SelectableValue<'proximity' | 'direction' | 'threshold' | 'neutral'>> = [
-  { value: 'proximity', label: 'Proximidade do Threshold' },
-  { value: 'direction', label: 'Direção (Subida / Descida)' },
-  { value: 'threshold', label: 'Apenas em Violação Ativa' },
-  { value: 'neutral', label: 'Neutro' },
-];
-
 const DELTA_REF_MODE_OPTIONS: Array<SelectableValue<'mean' | 'first' | 'prev'>> = [
-  { value: 'mean', label: 'Média do Período (Padrão ISA-101)' },
-  { value: 'first', label: 'Primeiro Valor da Série Temporal' },
-  { value: 'prev', label: 'Valor Imediatamente Anterior' },
+  { value: 'mean', label: 'Média da Janela (Padrão)' },
+  { value: 'first', label: 'Primeiro Valor da Janela' },
+  { value: 'prev', label: 'Leitura Anterior' },
 ];
 
 const DELTA_COMP_DIR_OPTIONS: Array<SelectableValue<ThresholdComparisonMode>> = [
-  { value: 'gte', label: 'Maior é Pior / Alarme Superior (>=)' },
-  { value: 'lte', label: 'Menor é Pior / Alarme Inferior (<=)' },
-];
-
-const DELTA_VALUE_FORMAT_OPTIONS: Array<SelectableValue<DeltaValueFormat>> = [
-  { value: 'percent', label: 'Percentual (%) — Padrão' },
-  { value: 'absolute', label: 'Absoluto' },
-  { value: 'both', label: 'Ambos (Absoluto + %)' },
+  { value: 'gte', label: 'Subir é pior (>=) — Padrão' },
+  { value: 'lte', label: 'Cair é pior (<=)' },
 ];
 
 export const DeltaOverrideEditor: React.FC<StandardEditorProps<DeltaOverrideConfig>> = ({
@@ -788,23 +774,62 @@ export const DeltaOverrideEditor: React.FC<StandardEditorProps<DeltaOverrideConf
   return (
     <div style={getCardContainerStyle(isDark)} onClick={handleCardClick}>
       <div style={getSectionHeaderStyle(isDark, VALE_DEFAULT_ACCENT)}>
-        <span>📐 Aba de Configuração — Tendência Delta</span>
+        <span>📐 Tendência / Delta (ISA-101)</span>
       </div>
 
+      {/* 1. Colorir Badge pelo Threshold (Padrão Industrial) */}
       <div style={rowStyle}>
         <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span style={getLabelStyle(isDark)}>Exibir Valor do Delta (Diferença)</span>
-          <span style={getDescStyle(isDark)}>Exibe a variação numérica ao lado do símbolo de tendência (▲/▼/●)</span>
+          <span style={getLabelStyle(isDark)}>Colorir Badge pelo Threshold (Padrão Industrial)</span>
+          <span style={getDescStyle(isDark)}>Aplica coloração industrial ao badge (▲/▼/●): cinza discreto quando estável/saudável, alerta em escalada ou verde de recuperação</span>
         </div>
         <OverrideToggle
-          checked={cfg.showDeltaValue ?? true}
-          onChange={(checked) => update({ showDeltaValue: checked })}
+          checked={cfg.deltaColorBadge ?? true}
+          onChange={(checked) => update({ deltaColorBadge: checked })}
           accentColor={VALE_DEFAULT_ACCENT}
         />
       </div>
 
+      {/* 1.1 Colorir Apenas a Seta (Badge Contorno) */}
+      <div style={rowStyle}>
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          <span style={getLabelStyle(isDark)}>Colorir Apenas a Seta (Badge Contorno)</span>
+          <span style={getDescStyle(isDark)}>O badge vira apenas um contorno em cinza claro sem preenchimento, colorindo somente a seta (▲/▼/●) e mantendo o número em branco</span>
+        </div>
+        <OverrideToggle
+          checked={cfg.deltaArrowOnlyColor ?? false}
+          onChange={(checked) => update({ deltaArrowOnlyColor: checked })}
+          accentColor={VALE_DEFAULT_ACCENT}
+        />
+      </div>
+
+      {/* 2. Colorir Número do Valor Atual pelo Threshold */}
+      <div style={rowStyle}>
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          <span style={getLabelStyle(isDark)}>Colorir Número do Valor Atual pelo Threshold</span>
+          <span style={getDescStyle(isDark)}>O valor numérico assume a cor do threshold quando violado; se desativado, permanece neutro/branco</span>
+        </div>
+        <OverrideToggle
+          checked={cfg.deltaColorValue ?? false}
+          onChange={(checked) => update({ deltaColorValue: checked })}
+          accentColor={VALE_DEFAULT_ACCENT}
+        />
+      </div>
+
+      {/* 3. Sentido de Risco */}
       <div style={colStyle}>
-        <span style={getLabelStyle(isDark)}>Cálculo de Referência (Base do Delta)</span>
+        <span style={getLabelStyle(isDark)}>Sentido de Risco</span>
+        <span style={getDescStyle(isDark)}>Indica a direção de piora operacional da métrica</span>
+        <Select
+          options={DELTA_COMP_DIR_OPTIONS}
+          value={cfg.deltaComparisonDirection ?? 'gte'}
+          onChange={(v) => update({ deltaComparisonDirection: (v.value as any) ?? 'gte' })}
+        />
+      </div>
+
+      {/* 4. Referência de Cálculo do Delta */}
+      <div style={colStyle}>
+        <span style={getLabelStyle(isDark)}>Referência de Cálculo do Delta</span>
         <span style={getDescStyle(isDark)}>Define o valor base contra o qual o valor atual é comparado</span>
         <Select
           options={DELTA_REF_MODE_OPTIONS}
@@ -813,84 +838,17 @@ export const DeltaOverrideEditor: React.FC<StandardEditorProps<DeltaOverrideConf
         />
       </div>
 
+      {/* 5. Zona Morta de Estabilidade (%) */}
       <div style={colStyle}>
-        <span style={getLabelStyle(isDark)}>Formato do Valor da Tendência</span>
-        <span style={getDescStyle(isDark)}>Exibe a magnitude em percentual, absoluto ou ambos</span>
-        <Select
-          options={DELTA_VALUE_FORMAT_OPTIONS}
-          value={cfg.deltaValueFormat ?? 'percent'}
-          onChange={(v) => update({ deltaValueFormat: (v.value as any) ?? 'percent' })}
-        />
-      </div>
-
-      <div style={colStyle}>
-        <span style={getLabelStyle(isDark)}>Direção Crítica do Alarme</span>
-        <span style={getDescStyle(isDark)}>Indica se valores crescentes ou decrescentes representam piora operacional</span>
-        <Select
-          options={DELTA_COMP_DIR_OPTIONS}
-          value={cfg.deltaComparisonDirection ?? 'gte'}
-          onChange={(v) => update({ deltaComparisonDirection: (v.value as any) ?? 'gte' })}
-        />
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-        <div style={colStyle}>
-          <span style={getLabelStyle(isDark)}>Zona de Proximidade (%)</span>
-          <span style={getDescStyle(isDark)}>Margem preventiva (Padrão: 20%)</span>
-          <NumericOverrideInput
-            value={cfg.deltaProximityPct}
-            defaultValue={20}
-            min={1}
-            max={100}
-            step={1}
-            onChange={(v) => update({ deltaProximityPct: v ?? 20 })}
-          />
-        </div>
-
-        <div style={colStyle}>
-          <span style={getLabelStyle(isDark)}>Zona Morta / Deadband (%)</span>
-          <span style={getDescStyle(isDark)}>Variações estáveis (●) (Padrão: 1%)</span>
-          <NumericOverrideInput
-            value={cfg.deltaDeadbandPct}
-            defaultValue={1}
-            min={0}
-            max={20}
-            step={0.5}
-            onChange={(v) => update({ deltaDeadbandPct: v ?? 1 })}
-          />
-        </div>
-      </div>
-
-      <div style={rowStyle}>
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span style={getLabelStyle(isDark)}>Destacar Alívio / Recuperação em Verde</span>
-          <span style={getDescStyle(isDark)}>Sinaliza em verde suave quando a métrica recua ou se afasta do perigo</span>
-        </div>
-        <OverrideToggle
-          checked={cfg.deltaHighlightRelief ?? true}
-          onChange={(checked) => update({ deltaHighlightRelief: checked })}
-          accentColor={VALE_DEFAULT_ACCENT}
-        />
-      </div>
-
-      <div style={colStyle}>
-        <span style={getLabelStyle(isDark)}>Modo de Cor da Tendência</span>
-        <Select
-          options={DELTA_COLOR_MODE_OPTIONS}
-          value={cfg.deltaTrendColorMode ?? 'proximity'}
-          onChange={(v) => update({ deltaTrendColorMode: (v.value as any) ?? 'proximity' })}
-        />
-      </div>
-
-      <div style={rowStyle}>
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
-          <span style={getLabelStyle(isDark)}>Colorir pelo Threshold</span>
-          <span style={getDescStyle(isDark)}>Aplica matriz ISA-101 de alertas preventivos e violações ativas</span>
-        </div>
-        <OverrideToggle
-          checked={cfg.useThresholdColors ?? true}
-          onChange={(checked) => update({ useThresholdColors: checked })}
-          accentColor={VALE_DEFAULT_ACCENT}
+        <span style={getLabelStyle(isDark)}>Zona Morta de Estabilidade (%)</span>
+        <span style={getDescStyle(isDark)}>Variações menores que este valor são consideradas estáveis (●) e discretas (Padrão: 1%)</span>
+        <NumericOverrideInput
+          value={cfg.deltaDeadbandPct}
+          defaultValue={1}
+          min={0}
+          max={20}
+          step={0.5}
+          onChange={(v) => update({ deltaDeadbandPct: v ?? 1 })}
         />
       </div>
     </div>

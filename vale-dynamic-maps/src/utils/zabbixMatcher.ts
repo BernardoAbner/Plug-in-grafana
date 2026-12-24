@@ -1,0 +1,420 @@
+import type { DataFrame, Field } from '@grafana/data';
+import {
+  DEFAULT_ZABBIX_PATTERNS,
+  EdgeDevice,
+  EdgeDeviceTelemetry,
+  EdgeTelemetry,
+  OperationalStatus,
+  PortTelemetry,
+  SwitchTelemetry,
+  TopologyEdge,
+  TopologyNode,
+  ZabbixPatternOptions,
+} from '../types';
+import { extractInterfaceFromMetricName, interfacesMatch, normalizeInterfaceName } from './interfaceNormalizer';
+
+export interface TelemetryIndex {
+  byNodeId: Record<string, SwitchTelemetry>;
+  byEdgeId: Record<string, EdgeTelemetry>;
+  byDeviceId: Record<string, EdgeDeviceTelemetry>;
+}
+
+interface ExtractedSeriesItem {
+  hostCandidate: string;
+  metricName: string;
+  fullText: string;
+  lastValue: number | undefined;
+  labels: Record<string, string>;
+}
+
+function compileRegex(pattern: string): RegExp | null {
+  if (!pattern) {
+    return null;
+  }
+  try {
+    return new RegExp(pattern, 'i');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Lê o último valor numérico não-nulo de um campo (padrão Vale getLastNonNullValue).
+ */
+export function getLastNonNullNumber(field: Field): number | undefined {
+  const len = field.values.length;
+  for (let i = len - 1; i >= 0; i--) {
+    const v = field.values[i];
+    if (v !== null && v !== undefined && v !== '') {
+      const n = typeof v === 'number' ? v : Number(v);
+      if (Number.isFinite(n)) {
+        return n;
+      }
+    }
+  }
+  return undefined;
+}
+
+function isTopologyTableFrame(frame: DataFrame): boolean {
+  const names = new Set(frame.fields.map((f) => f.name.toLowerCase()));
+  if (names.has('nodes') || names.has('edges') || names.has('edge_devices')) {
+    return true;
+  }
+  if (names.has('node_id') && names.has('x') && names.has('y')) {
+    return true;
+  }
+  if (names.has('source_id') && names.has('target_id')) {
+    return true;
+  }
+  if (names.has('parent_node_id') && names.has('device_id')) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Extrai séries numéricas de telemetria Zabbix (suporta History e Trends: Value, avg, min, max)
+ * sem jamais fazer fallback cruzado por refId.
+ */
+function extractTelemetryItems(series: DataFrame[]): ExtractedSeriesItem[] {
+  const items: ExtractedSeriesItem[] = [];
+
+  for (const frame of series) {
+    if (!frame || frame.length === 0 || isTopologyTableFrame(frame)) {
+      continue;
+    }
+
+    const numericFields = frame.fields.filter((f) => f.type === 'number');
+    for (const field of numericFields) {
+      // Ignora campos de timestamp disfarçados de número
+      const lowerFieldName = field.name.toLowerCase();
+      if (lowerFieldName === 'time' || lowerFieldName === 'timestamp') {
+        continue;
+      }
+
+      const lastValue = getLastNonNullNumber(field);
+      const labels: Record<string, string> = {};
+      if (field.labels) {
+        for (const [k, v] of Object.entries(field.labels)) {
+          labels[k.toLowerCase()] = String(v);
+        }
+      }
+
+      const rawDisplayName = (
+        field.config?.displayNameFromDS ||
+        field.config?.displayName ||
+        frame.name ||
+        field.name ||
+        ''
+      )
+        .replace(/\s*\[(avg|min|max)\]\s*$/i, '')
+        .trim();
+
+      let hostCandidate = labels.host || labels.hostname || labels.instance || '';
+      let metricName = labels.item || labels.metric || rawDisplayName;
+
+      // Padrão Zabbix no Grafana: "HOST: Item Name"
+      if (!hostCandidate && rawDisplayName.includes(':')) {
+        const idx = rawDisplayName.indexOf(':');
+        const left = rawDisplayName.slice(0, idx).trim();
+        const right = rawDisplayName.slice(idx + 1).trim();
+        if (left && right && !/^interface\b/i.test(left)) {
+          hostCandidate = left;
+          metricName = right;
+        }
+      }
+
+      items.push({
+        hostCandidate,
+        metricName,
+        fullText: `${hostCandidate} ${metricName} ${frame.name ?? ''} ${field.name}`.trim(),
+        lastValue,
+        labels,
+      });
+    }
+  }
+
+  return items;
+}
+
+function matchHost(
+  item: ExtractedSeriesItem,
+  hostnameLower: string,
+  ipLower: string
+): 'hostname' | 'ip' | undefined {
+  const candidateLower = item.hostCandidate.toLowerCase();
+  if (candidateLower) {
+    if (hostnameLower && candidateLower === hostnameLower) {
+      return 'hostname';
+    }
+    if (ipLower && candidateLower === ipLower) {
+      return 'ip';
+    }
+    return undefined;
+  }
+
+  // Fallback quando o datasource não colocou label host nem prefixo "HOST:" — verifica menção exata
+  const fullLower = item.fullText.toLowerCase();
+  if (hostnameLower && fullLower.includes(hostnameLower)) {
+    return 'hostname';
+  }
+  if (ipLower && fullLower.includes(ipLower)) {
+    return 'ip';
+  }
+  return undefined;
+}
+
+function getOrCreatePort(telemetry: SwitchTelemetry, portKey: string): PortTelemetry {
+  if (!telemetry.ports[portKey]) {
+    telemetry.ports[portKey] = { portNormalized: portKey };
+  }
+  return telemetry.ports[portKey];
+}
+
+function findPortTelemetry(sw: SwitchTelemetry | undefined, rawPort: string): PortTelemetry | undefined {
+  if (!sw || !rawPort) {
+    return undefined;
+  }
+  const norm = normalizeInterfaceName(rawPort);
+  if (sw.ports[norm]) {
+    return sw.ports[norm];
+  }
+  for (const [k, v] of Object.entries(sw.ports)) {
+    if (interfacesMatch(k, rawPort)) {
+      return v;
+    }
+  }
+  return undefined;
+}
+
+export interface MatchTelemetryInput {
+  series: DataFrame[];
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+  edgeDevices: EdgeDevice[];
+  patterns?: Partial<ZabbixPatternOptions>;
+  trafficWarnPct?: number;
+  trafficCritPct?: number;
+}
+
+/**
+ * Motor resiliente de cruzamento Topologia x Zabbix:
+ *  - Switches: hostname (case-insensitive) com fallback por IP.
+ *  - Portas: normalização Gi1/0/6 <-> GigabitEthernet1/0/6 <-> 1/0/6 e regex antes de ({#IFALIAS}).
+ *  - Sem dados: retorna status 'nodata' (nunca inventa dado nem cruza refId).
+ */
+export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex {
+  const patterns: ZabbixPatternOptions = { ...DEFAULT_ZABBIX_PATTERNS, ...(input.patterns ?? {}) };
+  const warnPct = input.trafficWarnPct ?? 70;
+  const critPct = input.trafficCritPct ?? 85;
+
+  const rx = {
+    ping: compileRegex(patterns.pingPattern),
+    loss: compileRegex(patterns.lossPattern),
+    rtt: compileRegex(patterns.rttPattern),
+    snmp: compileRegex(patterns.snmpPattern),
+    uptime: compileRegex(patterns.uptimePattern),
+    cpu: compileRegex(patterns.cpuPattern),
+    mem: compileRegex(patterns.memPattern),
+    temp: compileRegex(patterns.tempPattern),
+    rx: compileRegex(patterns.rxPattern),
+    tx: compileRegex(patterns.txPattern),
+    ifStatus: compileRegex(patterns.ifStatusPattern),
+    ifSpeed: compileRegex(patterns.ifSpeedPattern),
+    ifDuplex: compileRegex(patterns.ifDuplexPattern),
+    ifErrors: compileRegex(patterns.ifErrorsPattern),
+    ifDiscards: compileRegex(patterns.ifDiscardsPattern),
+    rfRssi: compileRegex(patterns.rfRssiPattern),
+    rfSnr: compileRegex(patterns.rfSnrPattern),
+  };
+
+  const items = extractTelemetryItems(input.series);
+  const byNodeId: Record<string, SwitchTelemetry> = {};
+
+  for (const node of input.nodes) {
+    const sw: SwitchTelemetry = {
+      status: 'nodata',
+      ports: {},
+    };
+    const hostLower = node.hostname.toLowerCase();
+    const ipLower = node.ip.toLowerCase();
+
+    for (const item of items) {
+      const matchedBy = matchHost(item, hostLower, ipLower);
+      if (!matchedBy) {
+        continue;
+      }
+      if (!sw.matchedBy || matchedBy === 'hostname') {
+        sw.matchedBy = matchedBy;
+      }
+      if (item.lastValue === undefined) {
+        continue;
+      }
+
+      const metric = item.metricName;
+      const ifaceNorm = extractInterfaceFromMetricName(metric);
+
+      if (ifaceNorm) {
+        const port = getOrCreatePort(sw, ifaceNorm);
+        if (rx.rx?.test(metric)) {
+          port.rxBps = item.lastValue;
+        } else if (rx.tx?.test(metric)) {
+          port.txBps = item.lastValue;
+        } else if (rx.ifStatus?.test(metric)) {
+          port.operStatus = item.lastValue;
+        } else if (rx.ifSpeed?.test(metric)) {
+          port.speedBps = item.lastValue;
+        } else if (rx.ifDuplex?.test(metric)) {
+          port.duplex = item.lastValue;
+        } else if (rx.ifErrors?.test(metric)) {
+          if (/out/i.test(metric)) {
+            port.outErrors = item.lastValue;
+          } else {
+            port.inErrors = item.lastValue;
+          }
+        } else if (rx.ifDiscards?.test(metric)) {
+          port.inDiscards = item.lastValue;
+        }
+        continue;
+      }
+
+      // Métricas de saúde do switch / rádio
+      if (rx.loss?.test(metric)) {
+        sw.icmpLoss = item.lastValue;
+      } else if (rx.rtt?.test(metric)) {
+        sw.icmpSec = item.lastValue;
+      } else if (rx.ping?.test(metric)) {
+        sw.icmpPing = item.lastValue;
+      } else if (rx.snmp?.test(metric)) {
+        sw.snmpAvailable = item.lastValue;
+      } else if (rx.uptime?.test(metric)) {
+        sw.uptimeSec = item.lastValue;
+      } else if (rx.cpu?.test(metric)) {
+        sw.cpuUtil = item.lastValue;
+      } else if (rx.mem?.test(metric)) {
+        sw.memUtil = item.lastValue;
+      } else if (rx.temp?.test(metric)) {
+        sw.temperature = item.lastValue;
+      } else if (rx.rfRssi?.test(metric)) {
+        sw.rfRssi = item.lastValue;
+      } else if (rx.rfSnr?.test(metric)) {
+        sw.rfSnr = item.lastValue;
+      }
+    }
+
+    // Deriva status operacional do switch
+    if (sw.icmpPing !== undefined) {
+      if (sw.icmpPing === 0) {
+        sw.status = 'down';
+      } else if ((sw.icmpLoss !== undefined && sw.icmpLoss >= 20) || (sw.cpuUtil !== undefined && sw.cpuUtil >= 85)) {
+        sw.status = 'warning';
+      } else {
+        sw.status = 'up';
+      }
+    } else if (sw.snmpAvailable !== undefined) {
+      sw.status = sw.snmpAvailable > 0 ? 'up' : 'down';
+    } else if (sw.cpuUtil !== undefined || Object.keys(sw.ports).length > 0) {
+      sw.status = 'up';
+    } else {
+      sw.status = 'nodata';
+    }
+
+    byNodeId[node.node_id] = sw;
+  }
+
+  // Enlaces
+  const byEdgeId: Record<string, EdgeTelemetry> = {};
+  for (const edge of input.edges) {
+    const srcSw = byNodeId[edge.source_id];
+    const dstSw = byNodeId[edge.target_id];
+    const srcPort = findPortTelemetry(srcSw, edge.source_port);
+    const dstPort = findPortTelemetry(dstSw, edge.target_port);
+
+    const rxBps = srcPort?.rxBps ?? dstPort?.txBps;
+    const txBps = srcPort?.txBps ?? dstPort?.rxBps;
+    const nominalBps =
+      srcPort?.speedBps || dstPort?.speedBps || (edge.speed_mbps > 0 ? edge.speed_mbps * 1_000_000 : 1_000_000_000);
+
+    const maxTraffic = Math.max(rxBps ?? 0, txBps ?? 0);
+    const utilizationPct =
+      rxBps !== undefined || txBps !== undefined ? Math.min(100, (maxTraffic / nominalBps) * 100) : undefined;
+
+    const totalErrors =
+      (srcPort?.inErrors ?? 0) +
+      (srcPort?.outErrors ?? 0) +
+      (srcPort?.inDiscards ?? 0) +
+      (dstPort?.inErrors ?? 0) +
+      (dstPort?.outErrors ?? 0) +
+      (dstPort?.inDiscards ?? 0);
+
+    const isHalfDuplex = srcPort?.duplex === 2 || dstPort?.duplex === 2;
+    const hasL1Error = totalErrors > 0 || isHalfDuplex;
+
+    let status: EdgeTelemetry['status'] = 'nodata';
+    if (edge.is_blocked) {
+      // [REP ALT] / RSTP Blocking é redundância saudável!
+      status = 'blocked';
+    } else if (
+      srcSw?.status === 'down' ||
+      dstSw?.status === 'down' ||
+      srcPort?.operStatus === 2 ||
+      dstPort?.operStatus === 2
+    ) {
+      status = 'down';
+    } else if (utilizationPct !== undefined && utilizationPct >= critPct) {
+      status = 'down';
+    } else if ((utilizationPct !== undefined && utilizationPct >= warnPct) || hasL1Error) {
+      status = 'warning';
+    } else if (
+      srcPort?.operStatus === 1 ||
+      dstPort?.operStatus === 1 ||
+      rxBps !== undefined ||
+      txBps !== undefined ||
+      (srcSw?.status === 'up' && dstSw?.status === 'up')
+    ) {
+      status = 'up';
+    }
+
+    byEdgeId[edge.edge_id] = {
+      status,
+      rxBps,
+      txBps,
+      utilizationPct,
+      hasL1Error,
+      isHalfDuplex,
+      totalErrors,
+      rfRssi: edge.is_rf ? srcSw?.rfRssi ?? dstSw?.rfRssi : undefined,
+      rfSnr: edge.is_rf ? srcSw?.rfSnr ?? dstSw?.rfSnr : undefined,
+    };
+  }
+
+  // Dispositivos de borda
+  const byDeviceId: Record<string, EdgeDeviceTelemetry> = {};
+  for (const dev of input.edgeDevices) {
+    const targetHost = (dev.zabbix_host || dev.name).toLowerCase();
+    const targetIp = dev.ip.toLowerCase();
+    let devStatus: OperationalStatus = 'nodata';
+
+    for (const item of items) {
+      if (item.lastValue === undefined) {
+        continue;
+      }
+      const matched = matchHost(item, targetHost, targetIp);
+      if (matched && rx.ping?.test(item.metricName)) {
+        devStatus = item.lastValue > 0 ? 'up' : 'down';
+        break;
+      }
+    }
+
+    const parentSw = byNodeId[dev.parent_node_id];
+    const parentPort = findPortTelemetry(parentSw, dev.switch_port);
+    const cableMovedSuspected = devStatus === 'up' && parentPort?.operStatus === 2;
+
+    byDeviceId[dev.device_id] = {
+      status: devStatus,
+      cableMovedSuspected,
+    };
+  }
+
+  return { byNodeId, byEdgeId, byDeviceId };
+}

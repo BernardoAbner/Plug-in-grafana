@@ -1,0 +1,24 @@
+# Dependências e builds
+node_modules/
+dist/
+coverage/
+*.log
+.eslintcache
+
+# Credenciais e variáveis locais (NUNCA versionar)
+.env
+.env.*
+!.env.example
+lab_casa_grafana/.env
+lab_casa_grafana/.env.*
+!lab_casa_grafana/.env.example
+
+# Documentos internos de planejamento (podem conter referências de nomes reais da Vale)
+Documents/
+
+# Temporários e OS
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.venv/

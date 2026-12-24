@@ -233,13 +233,14 @@ export type DeltaValueFormat = 'percent' | 'absolute' | 'both';
 export interface DeltaOverrideConfig {
   showDeltaValue?: boolean;
   deltaTrendColorMode?: 'proximity' | 'direction' | 'threshold' | 'neutral';
-  deltaProximityMargin?: number;
   deltaReferenceMode?: 'mean' | 'first' | 'prev';
   deltaValueFormat?: DeltaValueFormat;
   deltaDeadbandPct?: number;
-  deltaProximityPct?: number;
   deltaComparisonDirection?: ThresholdComparisonMode;
   deltaHighlightRelief?: boolean;
+  deltaColorValue?: boolean;
+  deltaColorBadge?: boolean;
+  deltaArrowOnlyColor?: boolean;
   useThresholdColors?: boolean;
 }
 
@@ -288,13 +289,14 @@ export interface CustomFieldConfig {
   // Propriedades de deltaTrend
   showDeltaValue?: boolean;
   deltaTrendColorMode?: 'proximity' | 'direction' | 'threshold' | 'neutral';
-  deltaProximityMargin?: number;
   deltaReferenceMode?: 'mean' | 'first' | 'prev';
   deltaValueFormat?: DeltaValueFormat;
   deltaDeadbandPct?: number;
-  deltaProximityPct?: number;
   deltaComparisonDirection?: ThresholdComparisonMode;
   deltaHighlightRelief?: boolean;
+  deltaColorValue?: boolean;
+  deltaColorBadge?: boolean;
+  deltaArrowOnlyColor?: boolean;
   // Propriedades de sparkline (Time Series)
   timeSeriesValueMode?: TimeSeriesValueMode;
   sparklineFollowThreshold?: boolean;
@@ -368,6 +370,15 @@ export interface SimpleOptions {
   heatmapHostIconBgMode?: 'contained' | 'clean';
   heatmapColorHostIconByThreshold?: boolean;
 
+  // ── Modo Mapa de Calor (Contextos / Alternador de Métricas) ──
+  heatmapEnableContexts?: boolean;
+  heatmapContext1Label?: string;
+  heatmapContext1Metric?: string;
+  heatmapContext2Label?: string;
+  heatmapContext2Metric?: string;
+  heatmapContext3Label?: string;
+  heatmapContext3Metric?: string;
+
   // ── Mapa de Calor ──
   heatmapBuckets?: number;
   heatmapBaseColor?: string;
@@ -389,6 +400,9 @@ export interface SimpleOptions {
   thresholdComparisonMode?: ThresholdComparisonMode;
   progressColorMode?: ProgressColorMode;
   colorValueByThreshold?: boolean;
+  deltaColorValue?: boolean;
+  deltaColorBadge?: boolean;
+  deltaArrowOnlyColor?: boolean;
   enableAlertPopup?: boolean;
   alertPopupDisplayMode?: 'always' | 'alertOnly';
   timeSeriesValueMode?: TimeSeriesValueMode;

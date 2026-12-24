@@ -578,5 +578,66 @@ export const plugin = new PanelPlugin<SimpleOptions, CustomFieldConfig>(TablePan
         category: ['Mapa de Calor'],
         settings: { min: 80, max: 400, step: 10 },
         showIf: (c) => c.panelMode === 'heatmap',
+      })
+
+      // ── Contextos / Alternador de Métricas (Opção 1, 2 e 3) ──
+      .addBooleanSwitch({
+        path: 'heatmapEnableContexts',
+        name: 'Habilitar Badges de Contexto',
+        description: 'Exibe badges integrados no cabeçalho para alternar dinamicamente entre métricas/queries (ex: CPU, Memória, Disco).',
+        defaultValue: true,
+        category: ['Mapa de Calor'],
+        showIf: (c) => c.panelMode === 'heatmap',
+      })
+      .addTextInput({
+        path: 'heatmapContext1Label',
+        name: 'Opção 1 - Rótulo',
+        description: 'Texto exibido no 1º badge do cabeçalho (padrão: Opção 1).',
+        defaultValue: 'Opção 1',
+        category: ['Mapa de Calor'],
+        showIf: (c) => c.panelMode === 'heatmap' && c.heatmapEnableContexts !== false,
+      })
+      .addTextInput({
+        path: 'heatmapContext1Metric',
+        name: 'Opção 1 - Query / Métrica',
+        description: 'Identificador da Query (A, B, C...) ou nome da métrica. Deixe em branco para usar a 1ª query automaticamente.',
+        defaultValue: '',
+        category: ['Mapa de Calor'],
+        settings: { placeholder: 'Query A ou 1ª Métrica (Padrão)' },
+        showIf: (c) => c.panelMode === 'heatmap' && c.heatmapEnableContexts !== false,
+      })
+      .addTextInput({
+        path: 'heatmapContext2Label',
+        name: 'Opção 2 - Rótulo',
+        description: 'Texto exibido no 2º badge do cabeçalho (padrão: Opção 2).',
+        defaultValue: 'Opção 2',
+        category: ['Mapa de Calor'],
+        showIf: (c) => c.panelMode === 'heatmap' && c.heatmapEnableContexts !== false,
+      })
+      .addTextInput({
+        path: 'heatmapContext2Metric',
+        name: 'Opção 2 - Query / Métrica',
+        description: 'Identificador da Query (A, B, C...) ou nome da métrica. Deixe em branco para usar a 2ª query automaticamente.',
+        defaultValue: '',
+        category: ['Mapa de Calor'],
+        settings: { placeholder: 'Query B ou 2ª Métrica (Padrão)' },
+        showIf: (c) => c.panelMode === 'heatmap' && c.heatmapEnableContexts !== false,
+      })
+      .addTextInput({
+        path: 'heatmapContext3Label',
+        name: 'Opção 3 - Rótulo',
+        description: 'Texto exibido no 3º badge do cabeçalho (padrão: Opção 3). Deixe em branco para exibir apenas 2 badges.',
+        defaultValue: 'Opção 3',
+        category: ['Mapa de Calor'],
+        showIf: (c) => c.panelMode === 'heatmap' && c.heatmapEnableContexts !== false,
+      })
+      .addTextInput({
+        path: 'heatmapContext3Metric',
+        name: 'Opção 3 - Query / Métrica',
+        description: 'Identificador da Query (A, B, C...) ou nome da métrica. Deixe em branco para usar a 3ª query automaticamente.',
+        defaultValue: '',
+        category: ['Mapa de Calor'],
+        settings: { placeholder: 'Query C ou 3ª Métrica (Padrão)' },
+        showIf: (c) => c.panelMode === 'heatmap' && c.heatmapEnableContexts !== false,
       });
   });

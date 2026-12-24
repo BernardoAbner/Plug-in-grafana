@@ -1,4 +1,6 @@
 export type ViewMode = 'status_bar' | 'card' | 'macro_cards';
+export type MacroCardStyle = 'default' | 'dual_bar';
+export type DualBarValueSize = 'sm' | 'md' | 'lg';
 
 export interface MetricSource {
   refId?: string;
@@ -23,6 +25,8 @@ export interface DynamicCardOptions {
   // Sprint 3: Macro-Cards
   macroCardsCount: number;
   macroCardsLabel?: string;
+  macroCardStyle?: MacroCardStyle;
+  dualBarValueSize?: DualBarValueSize;
   showParentHeader?: boolean;
   parentThresholdTarget?: 'none' | 'icon' | 'background' | 'both';
   childThresholdTarget?: 'none' | 'value' | 'background' | 'both';
