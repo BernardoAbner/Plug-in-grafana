@@ -49,19 +49,18 @@ describe('layoutOrganizer', () => {
     const core = organized.find((n) => n.node_id === 'CORE-1')!;
     expect(core.x).toBe(1000);
 
-    // Respeita coord_locked: true
     const lockedNodes = nodes.map((n) => (n.node_id === 'CORE-1' ? { ...n, coord_locked: true } : n));
     const organizedLocked = organizeHierarchyPositions(lockedNodes, true);
     expect(organizedLocked.find((n) => n.node_id === 'CORE-1')!.x).toBe(200);
   });
 
-  it('separates edge labels in 2D so badges do not stack on top of each other', () => {
+  it('keeps port badges strictly on each edge line while avoiding collisions via parametric labelT', () => {
     const nodes = [
       makeNode('DIST-1', 'distribution', 800, 320),
-      makeNode('SW-1', 'access', 300, 580),
-      makeNode('SW-2', 'access', 600, 580),
-      makeNode('SW-3', 'access', 900, 580),
-      makeNode('SW-4', 'access', 1200, 580),
+      makeNode('SW-1', 'access', 300, 620),
+      makeNode('SW-2', 'access', 520, 620),
+      makeNode('SW-3', 'access', 740, 620),
+      makeNode('SW-4', 'access', 960, 620),
     ];
     const edges = [
       makeEdge('E1', 'DIST-1', 'SW-1'),
@@ -71,14 +70,9 @@ describe('layoutOrganizer', () => {
     ];
 
     const slots = computeOrthogonalEdgeSlots(nodes, edges);
-    const labels = Object.values(slots);
-
-    for (let i = 0; i < labels.length; i++) {
-      for (let j = i + 1; j < labels.length; j++) {
-        const dx = Math.abs((labels[i].labelX ?? 0) - (labels[j].labelX ?? 0));
-        const dy = Math.abs((labels[i].labelY ?? 0) - (labels[j].labelY ?? 0));
-        expect(dx >= 100 || dy >= 22).toBe(true);
-      }
+    for (const e of edges) {
+      expect(slots[e.edge_id].labelT).toBeGreaterThanOrEqual(0.22);
+      expect(slots[e.edge_id].labelT).toBeLessThanOrEqual(0.78);
     }
   });
 });

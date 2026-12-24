@@ -492,7 +492,7 @@
       "speed_mbps": 100,
       "media_type": "Cabo_UTP",
       "is_rf": false,
-      "is_blocked": false,
+      "is_blocked": true,
       "review_status": "confirmed"
     },
     {
@@ -531,7 +531,7 @@
       "speed_mbps": 100,
       "media_type": "Cabo_UTP",
       "is_rf": false,
-      "is_blocked": false,
+      "is_blocked": true,
       "review_status": "confirmed"
     },
     {
@@ -588,7 +588,7 @@
     },
     {
       "source_id": "SIM-MQ01-RAD-03",
-      "target_id": "TU-EP02A-MSSWC01",
+      "target_id": "SIM-MQ01-DIST-01",
       "source_port": "ETH",
       "target_port": "Fa1/1",
       "ring_id": "RF-LINK",
@@ -601,7 +601,7 @@
     },
     {
       "source_id": "SIM-MQ01-RAD-04",
-      "target_id": "TU-EP02A-MSSWC01",
+      "target_id": "SIM-MQ01-DIST-01",
       "source_port": "ETH",
       "target_port": "Fa1/2",
       "ring_id": "RF-LINK",

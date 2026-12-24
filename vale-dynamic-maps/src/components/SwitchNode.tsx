@@ -9,11 +9,12 @@ export interface SwitchNodeData extends Record<string, unknown> {
   telemetry?: SwitchTelemetry;
   edgeDeviceCount: number;
   edgeDeviceDownCount: number;
+  repAltPorts: string[];
   tokens: TopologyThemeTokens;
   visualLayer: VisualLayer;
   maxCardWidth: number;
   maxCardHeight: number;
-  isRootCause: boolean;
+  isProbableCause: boolean;
   impactedCount: number;
   isImpacted: boolean;
   hasL1Issue: boolean;
@@ -28,19 +29,6 @@ const zoomSelector = (s: { transform: [number, number, number] }) => s.transform
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
-}
-
-function getStatusColor(status: OperationalStatus, tokens: TopologyThemeTokens): string {
-  switch (status) {
-    case 'up':
-      return tokens.ok;
-    case 'warning':
-      return tokens.warning;
-    case 'down':
-      return tokens.critical;
-    default:
-      return tokens.nodata;
-  }
 }
 
 function getRoleTag(role: string): string {
@@ -63,11 +51,12 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     telemetry,
     edgeDeviceCount,
     edgeDeviceDownCount,
+    repAltPorts,
     tokens,
     visualLayer,
     maxCardWidth,
     maxCardHeight,
-    isRootCause,
+    isProbableCause,
     impactedCount,
     isImpacted,
     hasL1Issue,
@@ -77,55 +66,73 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
   } = data;
 
   const status: OperationalStatus = telemetry?.status ?? 'nodata';
-  const statusColor = getStatusColor(status, tokens);
+  const isAlarming = status === 'down' || status === 'warning' || (visualLayer === 'l1' && hasL1Issue);
   const isPending = topologyNode.review_status === 'pending';
 
-  // Fator adaptativo baseado no zoom atual:
-  // Quanto mais afastado o zoom, maior a fonte e o card (respeitando o espaço livre maxCardWidth/maxCardHeight)
-  const boost = zoom < 0.85 ? clamp(0.85 / Math.max(zoom, 0.34), 1, 1.95) : 1;
-  const isDetailedZoom = zoom >= 0.85;
-  const l1Muted = visualLayer === 'l1' && !hasL1Issue && !isFocused;
+  // No modo Operação (ISA-101), cards saudáveis ficam em cinza técnico neutro; cores fortes só para incidentes!
+  const neutralHealthyColor = tokens.mode === 'dark' ? '#64748b' : '#94a3b8';
+  const statusAccentColor =
+    status === 'down'
+      ? tokens.critical
+      : status === 'warning'
+      ? tokens.warning
+      : status === 'nodata'
+      ? tokens.nodata
+      : visualLayer === 'operation'
+      ? neutralHealthyColor
+      : tokens.ok;
 
-  const cardWidth = Math.round(clamp(192 * Math.min(boost, 1.45), 192, maxCardWidth));
-  const labelFontSize = +(13.5 * Math.min(boost, 1.72)).toFixed(1); // 13.5px -> até ~23px no zoom afastado
-  const ipFontSize = +(11.5 * Math.min(boost, 1.62)).toFixed(1); // 11.5px -> até ~18.6px no zoom afastado
-  const badgeFontSize = +(10 * Math.min(boost, 1.42)).toFixed(1);
-  const padY = Math.round(clamp(8 * Math.min(boost, 1.35), 8, 12));
-  const padX = Math.round(clamp(11 * Math.min(boost, 1.35), 11, 15));
+  const boost = zoom < 0.85 ? clamp(0.85 / Math.max(zoom, 0.34), 1, 1.9) : 1;
+  const isDetailedZoom = zoom >= 0.85;
+  const l1Muted = visualLayer === 'l1' && !hasL1Issue && !isFocused && !isAlarming;
+
+  // ALARM BREAK-THROUGH: o destaque/Modo Foco NUNCA apaga ou borra alarmes ativos!
+  const effectiveDimmed = isDimmed && !isAlarming;
+  const cardOpacity = effectiveDimmed ? 0.16 : isDimmed && isAlarming ? 0.9 : l1Muted ? 0.32 : 1;
+  const cardFilter = effectiveDimmed ? 'blur(1.2px)' : 'none';
+
+  const cardWidth = Math.round(clamp(192 * Math.min(boost, 1.42), 192, maxCardWidth));
+  const labelFontSize = +(13.5 * Math.min(boost, 1.68)).toFixed(1);
+  const ipFontSize = +(11.5 * Math.min(boost, 1.58)).toFixed(1);
+  const badgeFontSize = +(10 * Math.min(boost, 1.38)).toFixed(1);
+  const padY = Math.round(clamp(8 * Math.min(boost, 1.32), 8, 12));
+  const padX = Math.round(clamp(11 * Math.min(boost, 1.32), 11, 15));
 
   const effectiveBorderColor = isFocused
     ? tokens.accent
-    : visualLayer === 'l1' && hasL1Issue
-    ? tokens.warning
-    : isRootCause || status === 'down'
+    : isProbableCause || status === 'down'
     ? tokens.critical
-    : status === 'warning'
+    : status === 'warning' || (visualLayer === 'l1' && hasL1Issue)
     ? tokens.warning
+    : status === 'nodata'
+    ? tokens.nodata
     : isPending
-    ? tokens.warning
+    ? tokens.surfaceBorderStrong
     : tokens.surfaceBorderStrong;
+
+  const useDashedBorder = status === 'nodata' || (isPending && !isAlarming && !isFocused);
 
   const cardClass = css`
     width: ${cardWidth}px;
-    min-height: ${Math.min(maxCardHeight, Math.round(62 * Math.min(boost, 1.35)))}px;
+    min-height: ${Math.min(maxCardHeight, Math.round(62 * Math.min(boost, 1.32)))}px;
     border-radius: 10px;
     padding: ${padY}px ${padX}px ${padY}px ${padX + 2}px;
-    background: ${isRootCause || status === 'down'
+    background: ${isProbableCause || status === 'down'
       ? `color-mix(in srgb, ${tokens.critical} 14%, ${tokens.surfaceElevated})`
-      : visualLayer === 'l1' && hasL1Issue
-      ? `color-mix(in srgb, ${tokens.warning} 14%, ${tokens.surfaceElevated})`
+      : status === 'warning' || (visualLayer === 'l1' && hasL1Issue)
+      ? `color-mix(in srgb, ${tokens.warning} 13%, ${tokens.surfaceElevated})`
       : tokens.surfaceElevated};
-    border: ${isPending && !isRootCause && !isFocused ? '1.5px dashed' : '1.5px solid'} ${effectiveBorderColor};
-    border-left: 4.5px solid ${statusColor};
+    border: ${useDashedBorder ? '1.5px dashed' : '1.5px solid'} ${effectiveBorderColor};
+    border-left: 4.5px solid ${statusAccentColor};
     box-shadow: ${isFocused || selected
       ? `0 0 0 2.5px color-mix(in srgb, ${tokens.accent} 44%, transparent), ${tokens.shadow}`
-      : isRootCause
+      : isProbableCause
       ? `0 0 0 2px color-mix(in srgb, ${tokens.critical} 44%, transparent), ${tokens.shadow}`
       : tokens.shadow};
     color: ${tokens.textPrimary};
     font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
-    opacity: ${isDimmed ? 0.15 : l1Muted ? 0.32 : 1};
-    filter: ${isDimmed ? 'blur(1.5px)' : 'none'};
+    opacity: ${cardOpacity};
+    filter: ${cardFilter};
     transition: opacity 200ms ease, filter 200ms ease, border-color 150ms ease, box-shadow 150ms ease;
     cursor: pointer;
     user-select: none;
@@ -134,6 +141,28 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     &:hover {
       border-color: ${tokens.accent};
     }
+  `;
+
+  const topBandsWrapClass = css`
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin-bottom: 5px;
+  `;
+
+  const ribbonClass = (bgColor: string, dashed = false) => css`
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1.5px 6.5px;
+    border-radius: 5px;
+    font-size: ${badgeFontSize}px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    background: color-mix(in srgb, ${bgColor} 18%, transparent);
+    border: 1px ${dashed ? 'dashed' : 'solid'} color-mix(in srgb, ${bgColor} 58%, transparent);
+    color: ${bgColor};
   `;
 
   const topRowClass = css`
@@ -161,9 +190,14 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     border-radius: 4px;
     letter-spacing: 0.04em;
     flex-shrink: 0;
-    background: color-mix(in srgb, ${statusColor} 15%, transparent);
-    border: 1px solid color-mix(in srgb, ${statusColor} 42%, transparent);
-    color: ${statusColor};
+    background: ${isAlarming
+      ? `color-mix(in srgb, ${statusAccentColor} 16%, transparent)`
+      : tokens.chipBg};
+    border: 1px solid
+      ${isAlarming
+        ? `color-mix(in srgb, ${statusAccentColor} 45%, transparent)`
+        : tokens.surfaceBorderStrong};
+    color: ${isAlarming ? statusAccentColor : tokens.textSecondary};
   `;
 
   const ipRowClass = css`
@@ -177,21 +211,6 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-  `;
-
-  const alertRibbonClass = (bgColor: string) => css`
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-bottom: 5px;
-    padding: 2px 7px;
-    border-radius: 5px;
-    font-size: ${badgeFontSize}px;
-    font-weight: 800;
-    letter-spacing: 0.03em;
-    background: color-mix(in srgb, ${bgColor} 22%, transparent);
-    border: 1px solid color-mix(in srgb, ${bgColor} 58%, transparent);
-    color: ${bgColor};
   `;
 
   const metricsRowClass = css`
@@ -214,7 +233,13 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
   `;
 
   const edgeBadgeColor =
-    edgeDeviceDownCount > 0 ? tokens.critical : edgeDeviceCount > 0 ? tokens.ok : tokens.nodata;
+    edgeDeviceDownCount > 0
+      ? tokens.critical
+      : visualLayer === 'operation'
+      ? tokens.textSecondary
+      : edgeDeviceCount > 0
+      ? tokens.ok
+      : tokens.nodata;
 
   const edgeBadgeClass = css`
     display: inline-flex;
@@ -225,8 +250,13 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     padding: 1.5px 7px;
     border-radius: 999px;
     flex-shrink: 0;
-    background: color-mix(in srgb, ${edgeBadgeColor} 15%, transparent);
-    border: 1px solid color-mix(in srgb, ${edgeBadgeColor} 45%, transparent);
+    background: ${edgeDeviceDownCount > 0
+      ? `color-mix(in srgb, ${tokens.critical} 16%, transparent)`
+      : tokens.chipBg};
+    border: 1px solid
+      ${edgeDeviceDownCount > 0
+        ? `color-mix(in srgb, ${tokens.critical} 48%, transparent)`
+        : tokens.surfaceBorderStrong};
     color: ${edgeBadgeColor};
   `;
 
@@ -255,6 +285,8 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     pointerEvents: 'none',
   };
 
+  const hasTopBadges = isProbableCause || isImpacted || status === 'nodata' || repAltPorts.length > 0;
+
   return (
     <div className={cardClass} title={`${topologyNode.hostname} (${topologyNode.ip || 'sem IP'})`}>
       <Handle type="target" id="top-t" position={Position.Top} style={invisibleHandle} />
@@ -266,13 +298,26 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
       <Handle type="target" id="right-t" position={Position.Right} style={invisibleHandle} />
       <Handle type="source" id="right-s" position={Position.Right} style={invisibleHandle} />
 
-      {isRootCause && (
-        <div className={alertRibbonClass(tokens.critical)}>
-          🎯 CAUSA RAIZ{impactedCount > 0 ? ` (+${impactedCount})` : ''}
+      {hasTopBadges && (
+        <div className={topBandsWrapClass}>
+          {isProbableCause && (
+            <span className={ribbonClass(tokens.critical)}>
+              🎯 CAUSA PROVÁVEL{impactedCount > 0 ? ` (+${impactedCount})` : ''}
+            </span>
+          )}
+          {!isProbableCause && isImpacted && (
+            <span className={ribbonClass(tokens.warning)}>↳ Inacessível</span>
+          )}
+          {status === 'nodata' && <span className={ribbonClass(tokens.nodata, true)}>SEM DADOS</span>}
+          {repAltPorts.length > 0 && (
+            <span
+              className={ribbonClass(tokens.blocked, true)}
+              title={`Porta alternativa de redundância REP bloqueada logicamente: ${repAltPorts.join(', ')}`}
+            >
+              🔒 REP ALT ({repAltPorts.join(',')})
+            </span>
+          )}
         </div>
-      )}
-      {!isRootCause && isImpacted && (
-        <div className={alertRibbonClass(tokens.warning)}>↳ Impactado</div>
       )}
 
       <div className={topRowClass}>
@@ -290,7 +335,7 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
         )}
       </div>
 
-      {isDetailedZoom && telemetry && (
+      {isDetailedZoom && telemetry && status !== 'nodata' && (
         <div className={metricsRowClass}>
           <span>CPU: {telemetry.cpuUtil !== undefined ? `${telemetry.cpuUtil.toFixed(0)}%` : '-'}</span>
           <span>Temp: {telemetry.temperature !== undefined ? `${telemetry.temperature.toFixed(0)}°C` : '-'}</span>

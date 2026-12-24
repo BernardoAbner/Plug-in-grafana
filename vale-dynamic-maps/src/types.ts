@@ -4,6 +4,7 @@ export type NodeRole = 'core' | 'distribution' | 'access' | 'radio' | string;
 export type ReviewStatus = 'confirmed' | 'pending' | string;
 export type VisualLayer = 'operation' | 'media' | 'traffic' | 'l1';
 export type EdgeLineStyle = 'straight' | 'bezier' | 'smoothstep';
+export type SimulationPreset = 'off' | 'normal' | 'incident_demo';
 
 export type OperationalStatus = 'up' | 'down' | 'warning' | 'nodata';
 
@@ -73,6 +74,7 @@ export interface PortTelemetry {
   inErrors?: number;
   outErrors?: number;
   inDiscards?: number;
+  isRepAlt?: boolean; // Detectado via [REP ALT] na description ({#IFALIAS}) ou contrato
 }
 
 export interface SwitchTelemetry {
@@ -184,6 +186,7 @@ export interface TopologyPanelOptions {
   autoCenterHierarchy: boolean;
   edgeLineStyle: EdgeLineStyle;
   showPortLabels: boolean;
+  simulationPreset: SimulationPreset;
   columns: ColumnMappingOptions;
   zabbixPatterns: ZabbixPatternOptions;
 }

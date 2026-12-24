@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { css } from '@emotion/css';
 import { EdgeLineStyle, ThemeMode, VisualLayer } from '../types';
 import { TopologyThemeTokens } from '../theme/tokens';
@@ -12,6 +12,9 @@ export interface RingSummary {
 
 export interface HeaderStats {
   switchesOk: number;
+  switchesDown: number;
+  switchesWarning: number;
+  switchesNoData: number;
   switchesTotal: number;
   ringsOpen: number;
   ringsTotal: number;
@@ -19,6 +22,7 @@ export interface HeaderStats {
   edgeDevicesTotal: number;
   l1Errors: number;
   pendingReview: number;
+  incidentCount: number;
 }
 
 interface HeaderStripProps {
@@ -29,16 +33,18 @@ interface HeaderStripProps {
   salaName: string;
   breadcrumb: string[];
   stats: HeaderStats;
+  lastUpdatedMs?: number;
   rings: RingSummary[];
   activeRing: string | null;
   focusedNodeLabel: string | null;
   searchQuery: string;
   isFullscreen: boolean;
+  isIncidentsOpen: boolean;
   onSelectLayer: (layer: VisualLayer) => void;
   onSelectLineStyle: (style: EdgeLineStyle) => void;
   onSelectRing: (ringId: string | null) => void;
   onClearFocus: () => void;
-  onFocusAlerts: () => void;
+  onToggleIncidents: (anchorRect: DOMRect) => void;
   onSearchChange: (q: string) => void;
   onToggleTheme: () => void;
   onToggleFullscreen: () => void;
@@ -53,10 +59,25 @@ const LAYER_OPTIONS: Array<{ id: VisualLayer; label: string }> = [
 ];
 
 const LINE_STYLE_OPTIONS: Array<{ id: EdgeLineStyle; label: string; title: string }> = [
-  { id: 'straight', label: '╱ Reta', title: 'Linhas retas (padrão NOC/Zabbix)' },
-  { id: 'bezier', label: '∿ Curva', title: 'Linhas curvas arredondadas' },
-  { id: 'smoothstep', label: '┐ Orto', title: 'Linhas ortogonais 90°' },
+  { id: 'straight', label: '╱ Reta', title: 'Linhas retas com desvio de cards' },
+  { id: 'bezier', label: '∿ Curva', title: 'Linhas curvas com desvio de cards' },
+  { id: 'smoothstep', label: '┐ Orto', title: 'Linhas ortogonais 90° em corredores livres' },
 ];
+
+function formatClock(ms: number | undefined): { label: string; isStale: boolean } {
+  if (!ms || !Number.isFinite(ms)) {
+    return { label: 'Sem telemetria', isStale: false };
+  }
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  const ageMin = (Date.now() - ms) / 60_000;
+  if (ageMin > 5) {
+    return { label: `Defasado (${hh}:${mm}:${ss})`, isStale: true };
+  }
+  return { label: `Atualizado ${hh}:${mm}:${ss}`, isStale: false };
+}
 
 export const HeaderStrip: React.FC<HeaderStripProps> = ({
   tokens,
@@ -66,21 +87,26 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
   salaName,
   breadcrumb,
   stats,
+  lastUpdatedMs,
   rings,
   activeRing,
   focusedNodeLabel,
   searchQuery,
   isFullscreen,
+  isIncidentsOpen,
   onSelectLayer,
   onSelectLineStyle,
   onSelectRing,
   onClearFocus,
-  onFocusAlerts,
+  onToggleIncidents,
   onSearchChange,
   onToggleTheme,
   onToggleFullscreen,
   onBreadcrumbClick,
 }) => {
+  const alertsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const clockInfo = formatClock(lastUpdatedMs);
+
   const wrapperClass = css`
     display: flex;
     flex-direction: column;
@@ -118,7 +144,7 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
     gap: 6px;
   `;
 
-  const statBadge = (accentColor: string) => css`
+  const statBadge = (accentColor: string, neutral = false) => css`
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -126,9 +152,10 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
     border-radius: 999px;
     font-size: 11px;
     font-weight: 600;
-    background: color-mix(in srgb, ${accentColor} 12%, transparent);
-    border: 1px solid color-mix(in srgb, ${accentColor} 36%, transparent);
-    color: ${accentColor};
+    font-variant-numeric: tabular-nums;
+    background: ${neutral ? tokens.chipBg : `color-mix(in srgb, ${accentColor} 13%, transparent)`};
+    border: 1px solid ${neutral ? tokens.chipBorder : `color-mix(in srgb, ${accentColor} 38%, transparent)`};
+    color: ${neutral ? tokens.textSecondary : accentColor};
   `;
 
   const chipBtn = (active: boolean, alertColor?: string) => css`
@@ -141,12 +168,12 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
       ${active
         ? tokens.chipActiveBorder
         : alertColor
-        ? `color-mix(in srgb, ${alertColor} 45%, transparent)`
+        ? `color-mix(in srgb, ${alertColor} 48%, transparent)`
         : tokens.chipBorder};
     background: ${active
       ? tokens.chipActiveBg
       : alertColor
-      ? `color-mix(in srgb, ${alertColor} 14%, transparent)`
+      ? `color-mix(in srgb, ${alertColor} 15%, transparent)`
       : tokens.chipBg};
     color: ${active ? tokens.ok : alertColor ?? tokens.textSecondary};
     transition: all 120ms ease;
@@ -192,7 +219,7 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
     background: ${tokens.chipBg};
     color: ${tokens.textPrimary};
     outline: none;
-    width: 185px;
+    width: 175px;
 
     &::placeholder {
       color: ${tokens.textMuted};
@@ -213,8 +240,6 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
     cursor: pointer;
     text-decoration: underline;
   `;
-
-  const hasAlerts = stats.switchesOk < stats.switchesTotal || stats.ringsOpen > 0 || stats.l1Errors > 0;
 
   return (
     <div className={wrapperClass}>
@@ -240,29 +265,44 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
 
           <span
             className={statBadge(
-              stats.switchesTotal > 0 && stats.switchesOk === stats.switchesTotal
-                ? tokens.ok
-                : stats.switchesTotal === 0
-                ? tokens.nodata
-                : tokens.warning
+              stats.switchesDown > 0
+                ? tokens.critical
+                : stats.switchesWarning > 0
+                ? tokens.warning
+                : tokens.ok,
+              stats.switchesDown === 0 && stats.switchesWarning === 0 && visualLayer === 'operation'
             )}
           >
-            Switches {stats.switchesOk}/{stats.switchesTotal}
+            Switches {stats.switchesOk}/{stats.switchesTotal} OK
+            {stats.switchesDown > 0 ? ` · ${stats.switchesDown} Fora` : ''}
+            {stats.switchesWarning > 0 ? ` · ${stats.switchesWarning} Alerta` : ''}
           </span>
 
-          <span className={statBadge(stats.ringsOpen > 0 ? tokens.warning : tokens.ok)}>
-            Anéis {stats.ringsOpen > 0 ? `${stats.ringsOpen} aberto(s)` : `${stats.ringsTotal} OK`}
+          {stats.switchesNoData > 0 && (
+            <span className={statBadge(tokens.nodata)}>Sem dados: {stats.switchesNoData}</span>
+          )}
+
+          <span
+            className={statBadge(
+              stats.ringsOpen > 0 ? tokens.warning : tokens.ok,
+              stats.ringsOpen === 0 && visualLayer === 'operation'
+            )}
+          >
+            Anéis {stats.ringsOpen > 0 ? `${stats.ringsOpen}/${stats.ringsTotal} aberto(s)` : `${stats.ringsTotal} OK`}
           </span>
 
-          <span className={statBadge(stats.edgeDevicesTotal > 0 ? tokens.accent : tokens.nodata)}>
+          <span className={statBadge(tokens.accent, visualLayer === 'operation')}>
             Borda {stats.edgeDevicesOk}/{stats.edgeDevicesTotal}
           </span>
 
           {stats.l1Errors > 0 && <span className={statBadge(tokens.warning)}>Erros L1: {stats.l1Errors}</span>}
 
-          {stats.pendingReview > 0 && (
-            <span className={statBadge(tokens.warning)}>Revisão: {stats.pendingReview}</span>
-          )}
+          <span
+            className={statBadge(clockInfo.isStale ? tokens.warning : tokens.nodata, !clockInfo.isStale)}
+            title="Horário da última telemetria recebida"
+          >
+            🕒 {clockInfo.label}
+          </span>
         </div>
 
         <div className={groupClass}>
@@ -305,20 +345,23 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
           />
 
           <button
+            ref={alertsBtnRef}
             type="button"
-            className={chipBtn(false, hasAlerts ? tokens.critical : undefined)}
-            onClick={onFocusAlerts}
-            title="Centralizar câmera nos ativos em alerta"
+            className={chipBtn(
+              isIncidentsOpen,
+              stats.incidentCount > 0 ? (stats.switchesDown > 0 ? tokens.critical : tokens.warning) : undefined
+            )}
+            onClick={() => {
+              if (alertsBtnRef.current) {
+                onToggleIncidents(alertsBtnRef.current.getBoundingClientRect());
+              }
+            }}
+            title="Abrir lista de incidentes agrupados por causa provável e impacto"
           >
-            ⚠️ Alertas
+            ⚠️ Alertas ({stats.incidentCount})
           </button>
 
-          <button
-            type="button"
-            className={chipBtn(false)}
-            onClick={onToggleFullscreen}
-            title="Alternar tela cheia"
-          >
+          <button type="button" className={chipBtn(false)} onClick={onToggleFullscreen} title="Alternar tela cheia">
             {isFullscreen ? '⤢ Sair' : '⛶'}
           </button>
 

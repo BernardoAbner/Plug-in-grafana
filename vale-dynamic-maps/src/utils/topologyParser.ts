@@ -290,10 +290,15 @@ export function parseTopologyFromSeries(input: ParseTopologyInput): ParsedTopolo
     }
   }
 
-  // Deduplicação por ID para evitar duplicatas se o usuário tiver queries redundantes
+  // Deduplicação por ID e filtragem segura de arestas/dispositivos órfãos (evita nós fantasmas)
   const uniqueNodes = Array.from(new Map(nodes.map((n) => [n.node_id, n])).values());
-  const uniqueEdges = Array.from(new Map(edges.map((e) => [e.edge_id, e])).values());
-  const uniqueDevices = Array.from(new Map(edgeDevices.map((d) => [d.device_id, d])).values());
+  const validNodeIds = new Set(uniqueNodes.map((n) => n.node_id));
+  const uniqueEdges = Array.from(new Map(edges.map((e) => [e.edge_id, e])).values()).filter(
+    (e) => validNodeIds.has(e.source_id) && validNodeIds.has(e.target_id)
+  );
+  const uniqueDevices = Array.from(new Map(edgeDevices.map((d) => [d.device_id, d])).values()).filter((d) =>
+    validNodeIds.has(d.parent_node_id)
+  );
 
   return {
     meta,

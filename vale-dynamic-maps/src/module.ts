@@ -19,11 +19,11 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
     .addRadio({
       path: 'defaultVisualLayer',
       name: 'Camada visual padrão',
-      defaultValue: 'media',
+      defaultValue: 'operation',
       settings: {
         options: [
+          { value: 'operation', label: 'Operação (Cinza neutro + Alarmes)' },
           { value: 'media', label: 'Mídia Física' },
-          { value: 'operation', label: 'Operação' },
           { value: 'traffic', label: 'Tráfego' },
           { value: 'l1', label: 'Saúde L1' },
         ],
@@ -66,11 +66,11 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
     .addRadio({
       path: 'edgeLineStyle',
       name: 'Estilo das linhas (enlaces)',
-      defaultValue: 'smoothstep',
+      defaultValue: 'straight',
       settings: {
         options: [
-          { value: 'smoothstep', label: 'Ortogonal sem sobreposição (Padrão)' },
-          { value: 'straight', label: 'Reta (NOC/Zabbix)' },
+          { value: 'straight', label: 'Reta (NOC/Zabbix — Padrão)' },
+          { value: 'smoothstep', label: 'Ortogonal (90°)' },
           { value: 'bezier', label: 'Curva (Redonda)' },
         ],
       },
@@ -79,6 +79,20 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
       path: 'showPortLabels',
       name: 'Exibir portas nos enlaces (ex.: Gi1/1 ↔ Gi1/2)',
       defaultValue: true,
+    })
+    .addRadio({
+      path: 'simulationPreset',
+      name: 'Simulador de Telemetria (Lab / Demo)',
+      description: 'Use "Desligado" em produção para ler exclusivamente do Zabbix.',
+      category: ['Laboratório / Simulação'],
+      defaultValue: 'off',
+      settings: {
+        options: [
+          { value: 'off', label: 'Desligado (Zabbix real)' },
+          { value: 'normal', label: 'Simular: Tudo OK' },
+          { value: 'incident_demo', label: 'Simular: 2 Incidentes + 1 Down' },
+        ],
+      },
     })
     .addNumberInput({
       path: 'trafficWarnPct',

@@ -16,12 +16,21 @@ import { EdgeLineStyle, ThemeMode, TopologyNode, TopologyPanelOptions, VisualLay
 import { getThemeTokens, loadStoredTheme, MEDIA_PALETTE, saveStoredTheme } from '../theme/tokens';
 import { parseTopologyFromSeries } from '../utils/topologyParser';
 import { matchZabbixTelemetry } from '../utils/zabbixMatcher';
-import { analyzeTopologyGraph, computeFocusSet } from '../utils/graphIntelligence';
+import { buildSimulatedTelemetry } from '../utils/telemetrySimulator';
+import {
+  analyzeTopologyGraph,
+  computeFocusSet,
+  isAccessRingGroup,
+  TopologyIncident,
+} from '../utils/graphIntelligence';
 import { computeOrthogonalEdgeSlots, organizeHierarchyPositions } from '../utils/layoutOrganizer';
+import { buildCircularRingView } from '../utils/ringLayout';
+import { ObstacleRect } from '../utils/obstacleRouter';
 import { SwitchFlowNode, SwitchNode } from './SwitchNode';
 import { RingGroupFlowNode, RingGroupNode } from './RingGroupNode';
 import { TopologyEdgeLine, TopologyFlowEdge } from './TopologyEdge';
 import { HeaderStats, HeaderStrip, RingSummary } from './HeaderStrip';
+import { IncidentsPopover } from './IncidentsPopover';
 
 type AnyFlowNode = SwitchFlowNode | RingGroupFlowNode;
 
@@ -34,16 +43,12 @@ const edgeTypes = {
   topologyEdge: TopologyEdgeLine,
 };
 
-const NODE_ESTIMATED_WIDTH = 248;
-const NODE_ESTIMATED_HEIGHT = 88;
+const NODE_ESTIMATED_WIDTH = 244;
+const NODE_ESTIMATED_HEIGHT = 86;
 const GROUP_PAD_X = 24;
 const GROUP_PAD_TOP = 34;
 const GROUP_PAD_BOTTOM = 28;
 
-/**
- * Calcula automaticamente o espaço livre máximo para os cards (largura/altura)
- * analisando a menor distância entre switches vizinhos do dataset (zero hardcode).
- */
 function computeAvailableCardBounds(nodes: TopologyNode[]): { maxCardWidth: number; maxCardHeight: number } {
   let minDx = Number.POSITIVE_INFINITY;
   let minDy = Number.POSITIVE_INFINITY;
@@ -61,15 +66,11 @@ function computeAvailableCardBounds(nodes: TopologyNode[]): { maxCardWidth: numb
     }
   }
 
-  const maxCardWidth = Number.isFinite(minDx) ? Math.max(195, Math.min(280, Math.round(minDx - 34))) : 250;
-  const maxCardHeight = Number.isFinite(minDy) ? Math.max(72, Math.min(110, Math.round(minDy - 64))) : 92;
+  const maxCardWidth = Number.isFinite(minDx) ? Math.max(195, Math.min(276, Math.round(minDx - 34))) : 244;
+  const maxCardHeight = Number.isFinite(minDy) ? Math.max(72, Math.min(108, Math.round(minDy - 64))) : 88;
   return { maxCardWidth, maxCardHeight };
 }
 
-/**
- * Escolhe automaticamente os handles (top/bottom/left/right) com base na geometria (dx, dy)
- * entre dois switches, eliminando laços/ganchos por trás dos cards.
- */
 function pickSmartHandles(
   src: TopologyNode | undefined,
   dst: TopologyNode | undefined
@@ -80,17 +81,14 @@ function pickSmartHandles(
   const dx = dst.x - src.x;
   const dy = dst.y - src.y;
 
-  // Conexão predominantemente horizontal (mesma linha ou vizinhos laterais)
   if (Math.abs(dy) < 55 && Math.abs(dx) > 40) {
     return dx >= 0
       ? { sourceHandle: 'right-s', targetHandle: 'left-t' }
       : { sourceHandle: 'left-s', targetHandle: 'right-t' };
   }
-  // Conexão vertical subindo (de baixo para cima)
   if (dy < -40) {
     return { sourceHandle: 'top-s', targetHandle: 'bottom-t' };
   }
-  // Padrão hierárquico descendo (top-down)
   return { sourceHandle: 'bottom-s', targetHandle: 'top-t' };
 }
 
@@ -113,10 +111,11 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [rfInstance, setRfInstance] = useState<ReactFlowInstance<AnyFlowNode, TopologyFlowEdge> | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadStoredTheme(options.defaultTheme ?? 'dark'));
-  const [visualLayer, setVisualLayer] = useState<VisualLayer>(options.defaultVisualLayer ?? 'media');
-  const [lineStyle, setLineStyle] = useState<EdgeLineStyle>(options.edgeLineStyle ?? 'smoothstep');
+  const [visualLayer, setVisualLayer] = useState<VisualLayer>(options.defaultVisualLayer ?? 'operation');
+  const [lineStyle, setLineStyle] = useState<EdgeLineStyle>(options.edgeLineStyle ?? 'straight');
   const [activeRing, setActiveRing] = useState<string | null>(null);
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [incidentsAnchor, setIncidentsAnchor] = useState<DOMRect | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [breadcrumb, setBreadcrumb] = useState<string[]>([]);
@@ -152,6 +151,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     }
     setFocusedNodeId(null);
     setActiveRing(null);
+    setIncidentsAnchor(null);
     setBreadcrumb((prev) => {
       if (prev.length === 0) {
         return [effectiveSala];
@@ -167,7 +167,6 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     });
   }, [effectiveSala]);
 
-  // Sincroniza opções padrão quando alteradas no editor do painel
   useEffect(() => {
     if (options.defaultVisualLayer) {
       setVisualLayer(options.defaultVisualLayer);
@@ -180,46 +179,59 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     }
   }, [options.edgeLineStyle]);
 
-  // Tecla Esc limpa Modo Foco instantaneamente
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setFocusedNodeId(null);
+        setIncidentsAnchor(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const telemetry = useMemo(
-    () =>
-      matchZabbixTelemetry({
-        series: data.series,
-        nodes: parsed.nodes,
-        edges: parsed.edges,
-        edgeDevices: parsed.edgeDevices,
-        patterns: options.zabbixPatterns,
-        trafficWarnPct: options.trafficWarnPct,
-        trafficCritPct: options.trafficCritPct,
-      }),
-    [
-      data.series,
+  const telemetry = useMemo(() => {
+    const simulated = buildSimulatedTelemetry(
+      options.simulationPreset ?? 'off',
       parsed.nodes,
       parsed.edges,
-      parsed.edgeDevices,
-      options.zabbixPatterns,
-      options.trafficWarnPct,
-      options.trafficCritPct,
-    ]
-  );
+      parsed.edgeDevices
+    );
+    if (simulated) {
+      return simulated;
+    }
+    return matchZabbixTelemetry({
+      series: data.series,
+      nodes: parsed.nodes,
+      edges: parsed.edges,
+      edgeDevices: parsed.edgeDevices,
+      patterns: options.zabbixPatterns,
+      trafficWarnPct: options.trafficWarnPct,
+      trafficCritPct: options.trafficCritPct,
+    });
+  }, [
+    options.simulationPreset,
+    data.series,
+    parsed.nodes,
+    parsed.edges,
+    parsed.edgeDevices,
+    options.zabbixPatterns,
+    options.trafficWarnPct,
+    options.trafficCritPct,
+  ]);
 
-  // Inteligência de Grafo (BFS/DFS: Causa Raiz, Impactados e Anel Aberto)
   const graphAnalysis = useMemo(
-    () => analyzeTopologyGraph(parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId),
-    [parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId]
+    () =>
+      analyzeTopologyGraph(
+        parsed.nodes,
+        parsed.edges,
+        telemetry.byNodeId,
+        telemetry.byEdgeId,
+        parsed.edgeDevices
+      ),
+    [parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, parsed.edgeDevices]
   );
 
-  // Modo Foco (caminho primário + redundante até o Core e dependentes)
   const focusSet = useMemo(() => {
     if (!focusedNodeId) {
       return null;
@@ -235,7 +247,6 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     return found ? found.label || found.hostname : null;
   }, [focusedNodeId, parsed.nodes]);
 
-  // Mapeia quais switches possuem alguma porta/enlace com erro físico L1
   const l1IssueNodeIds = useMemo(() => {
     const set = new Set<string>();
     for (const edge of parsed.edges) {
@@ -271,21 +282,50 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     return map;
   }, [parsed.edgeDevices, telemetry.byDeviceId]);
 
-  // Centraliza automaticamente CORE e DIST sobre os anéis (respeitando coord_locked: true)
-  const layoutNodes = useMemo(
-    () => organizeHierarchyPositions(parsed.nodes, options.autoCenterHierarchy !== false),
-    [parsed.nodes, options.autoCenterHierarchy]
-  );
+  const isIsolatedRingMode = useMemo(() => isAccessRingGroup(activeRing ?? undefined), [activeRing]);
 
-  // Calcula trilhos paralelos e offsets de pinos para o roteador ortogonal sem sobreposição
+  const ringView = useMemo(() => {
+    if (!isIsolatedRingMode || !activeRing) {
+      return null;
+    }
+    return buildCircularRingView(activeRing, parsed.nodes, parsed.edges);
+  }, [isIsolatedRingMode, activeRing, parsed.nodes, parsed.edges]);
+
+  const layoutNodes = useMemo(() => {
+    if (ringView) {
+      return ringView.nodes;
+    }
+    return organizeHierarchyPositions(parsed.nodes, options.autoCenterHierarchy !== false);
+  }, [ringView, parsed.nodes, options.autoCenterHierarchy]);
+
+  const visibleEdges = useMemo(() => (ringView ? ringView.edges : parsed.edges), [ringView, parsed.edges]);
+
+  const availableBounds = useMemo(() => computeAvailableCardBounds(layoutNodes), [layoutNodes]);
+
   const orthogonalSlots = useMemo(
-    () => computeOrthogonalEdgeSlots(layoutNodes, parsed.edges),
-    [layoutNodes, parsed.edges]
+    () =>
+      computeOrthogonalEdgeSlots(
+        layoutNodes,
+        visibleEdges,
+        availableBounds.maxCardWidth,
+        availableBounds.maxCardHeight
+      ),
+    [layoutNodes, visibleEdges, availableBounds]
   );
 
-  // Calcula colunas alinhadas por anel (swimlanes verticais) + faixa da Camada de Distribuição
+  // Lista de caixas de todos os cards visíveis para desvio automático de obstáculos nos 3 tipos de linha
+  const allCardRects: ObstacleRect[] = useMemo(() => {
+    return layoutNodes.map((n) => ({
+      id: n.node_id,
+      x: n.x,
+      y: n.y,
+      width: availableBounds.maxCardWidth,
+      height: availableBounds.maxCardHeight,
+    }));
+  }, [layoutNodes, availableBounds]);
+
   const ringGroupNodes: RingGroupFlowNode[] = useMemo(() => {
-    if (options.showRingGroups === false) {
+    if (options.showRingGroups === false || ringView) {
       return [];
     }
     const byRing = new Map<string, TopologyNode[]>();
@@ -300,7 +340,6 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       byRing.set(rid, list);
     }
 
-    // Alinha o topo (minY) e a base (maxY) de todos os anéis de acesso (ANEL-*) na mesma coluna visual
     let sharedRingMinY = Number.POSITIVE_INFINITY;
     let sharedRingMaxY = Number.NEGATIVE_INFINITY;
     for (const [ringId, ringNodes] of byRing.entries()) {
@@ -379,16 +418,15 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       });
     }
     return groups;
-  }, [options.showRingGroups, layoutNodes, telemetry.byNodeId, graphAnalysis.openRingIds, focusSet, tokens]);
-
-  const availableBounds = useMemo(() => computeAvailableCardBounds(layoutNodes), [layoutNodes]);
+  }, [options.showRingGroups, ringView, layoutNodes, telemetry.byNodeId, graphAnalysis.openRingIds, focusSet, tokens]);
 
   const flowNodes: AnyFlowNode[] = useMemo(() => {
     const switchNodes: SwitchFlowNode[] = layoutNodes.map((node) => {
       const counts = edgeDeviceCountsByNode[node.node_id] ?? { total: 0, down: 0 };
-      const isRootCause = graphAnalysis.rootCauseMap[node.node_id] !== undefined;
-      const impactedCount = graphAnalysis.rootCauseMap[node.node_id] ?? 0;
+      const isProbableCause = graphAnalysis.probableCauseMap[node.node_id] !== undefined;
+      const impactedCount = graphAnalysis.probableCauseMap[node.node_id] ?? 0;
       const isImpacted = graphAnalysis.impactedByMap[node.node_id] !== undefined;
+      const repAltPorts = graphAnalysis.repAltPortsByNode[node.node_id] ?? [];
       const isFocused = focusedNodeId === node.node_id;
       const isDimmed = Boolean(focusSet && !focusSet.nodeIds.has(node.node_id));
 
@@ -403,11 +441,12 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           telemetry: telemetry.byNodeId[node.node_id],
           edgeDeviceCount: counts.total,
           edgeDeviceDownCount: counts.down,
+          repAltPorts,
           tokens,
           visualLayer,
           maxCardWidth: availableBounds.maxCardWidth,
           maxCardHeight: availableBounds.maxCardHeight,
-          isRootCause,
+          isProbableCause,
           impactedCount,
           isImpacted,
           hasL1Issue: l1IssueNodeIds.has(node.node_id),
@@ -440,12 +479,17 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     const showPortLabels = options.showPortLabels !== false;
     const nodeById = new Map(layoutNodes.map((n) => [n.node_id, n]));
 
-    return parsed.edges.map((edge) => {
+    return visibleEdges.map((edge) => {
       const isHighlighted = Boolean(focusSet?.edgeIds.has(edge.edge_id));
       const isDimmed = Boolean(focusSet && !isHighlighted);
       const { sourceHandle, targetHandle } = pickSmartHandles(
         nodeById.get(edge.source_id),
         nodeById.get(edge.target_id)
+      );
+
+      // Obstáculos para este enlace: todos os cards visíveis exceto suas duas pontas!
+      const edgeObstacles = allCardRects.filter(
+        (r) => r.id !== edge.source_id && r.id !== edge.target_id
       );
 
       return {
@@ -464,6 +508,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           lineStyle,
           showPortLabels,
           routingSlot: orthogonalSlots[edge.edge_id],
+          obstacles: edgeObstacles,
           trafficWarnPct: warnPct,
           trafficCritPct: critPct,
           isDimmed,
@@ -473,8 +518,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     });
   }, [
     layoutNodes,
-    parsed.edges,
+    visibleEdges,
     orthogonalSlots,
+    allCardRects,
     telemetry.byEdgeId,
     tokens,
     visualLayer,
@@ -485,21 +531,37 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     focusSet,
   ]);
 
-  // Resumo dinâmico de anéis e estatísticas do Header Strip
+  // Estatísticas do Header: exclui CORE e DIST da contagem de Anéis e separa SEM DADOS de OK e FORA!
   const { rings, stats } = useMemo(() => {
     const ringMap = new Map<string, RingSummary>();
     let switchesOk = 0;
+    let switchesDown = 0;
+    let switchesWarning = 0;
+    let switchesNoData = 0;
     let pendingReview = 0;
 
     for (const node of parsed.nodes) {
-      const swTel = telemetry.byNodeId[node.node_id];
-      if (swTel?.status === 'up') {
+      const st = telemetry.byNodeId[node.node_id]?.status ?? 'nodata';
+      if (st === 'up') {
         switchesOk += 1;
+      } else if (st === 'down') {
+        switchesDown += 1;
+      } else if (st === 'warning') {
+        switchesWarning += 1;
+      } else {
+        switchesNoData += 1;
       }
+
       if (node.review_status === 'pending') {
         pendingReview += 1;
       }
-      const rid = node.ring_id || 'GERAL';
+
+      const rid = (node.ring_id || '').trim();
+      // Inclui nos filtros e na contagem de Anéis APENAS grupos de anel/acesso (exclui CORE e DIST!)
+      if (!isAccessRingGroup(rid)) {
+        continue;
+      }
+
       const existing = ringMap.get(rid) ?? {
         ringId: rid,
         nodeCount: 0,
@@ -507,7 +569,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         isOpenRing: graphAnalysis.openRingIds.has(rid),
       };
       existing.nodeCount += 1;
-      if (swTel?.status === 'down') {
+      if (st === 'down') {
         existing.hasDownNode = true;
       }
       ringMap.set(rid, existing);
@@ -535,6 +597,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
 
     const headerStats: HeaderStats = {
       switchesOk,
+      switchesDown,
+      switchesWarning,
+      switchesNoData,
       switchesTotal: parsed.nodes.length,
       ringsOpen,
       ringsTotal: ringList.length,
@@ -542,10 +607,11 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       edgeDevicesTotal: parsed.edgeDevices.length,
       l1Errors,
       pendingReview,
+      incidentCount: graphAnalysis.incidents.length,
     };
 
     return { rings: ringList, stats: headerStats };
-  }, [parsed.nodes, parsed.edges, parsed.edgeDevices, telemetry, graphAnalysis.openRingIds]);
+  }, [parsed.nodes, parsed.edges, parsed.edgeDevices, telemetry, graphAnalysis]);
 
   const focusNodesByIds = useCallback(
     (ids: string[]) => {
@@ -562,33 +628,46 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     (ringId: string | null) => {
       setActiveRing(ringId);
       setFocusedNodeId(null);
-      if (!rfInstance) {
+      if (!rfInstance && !ringId) {
         return;
       }
-      if (!ringId) {
-        rfInstance.fitView({ padding: 0.05, duration: 450 });
-        return;
+      if (!ringId && rfInstance) {
+        window.requestAnimationFrame(() => rfInstance.fitView({ padding: 0.05, duration: 400 }));
       }
-      const ids = parsed.nodes.filter((n) => n.ring_id === ringId).map((n) => n.node_id);
-      focusNodesByIds(ids);
     },
-    [rfInstance, parsed.nodes, focusNodesByIds]
+    [rfInstance]
   );
 
-  const handleFocusAlerts = useCallback(() => {
-    const alertIds = parsed.nodes
-      .filter((n) => {
-        const st = telemetry.byNodeId[n.node_id]?.status;
-        return st === 'down' || st === 'warning' || l1IssueNodeIds.has(n.node_id);
-      })
-      .map((n) => n.node_id);
-
-    if (alertIds.length > 0) {
-      focusNodesByIds(alertIds);
-    } else if (rfInstance) {
-      rfInstance.fitView({ padding: 0.12, duration: 450 });
+  useEffect(() => {
+    if (!rfInstance) {
+      return;
     }
-  }, [parsed.nodes, telemetry.byNodeId, l1IssueNodeIds, focusNodesByIds, rfInstance]);
+    const timer = window.setTimeout(() => {
+      rfInstance.fitView({ padding: ringView ? 0.14 : 0.05, duration: 420 });
+    }, 45);
+    return () => window.clearTimeout(timer);
+  }, [rfInstance, ringView]);
+
+  const handleToggleIncidents = useCallback((rect: DOMRect) => {
+    setIncidentsAnchor((prev) => (prev ? null : rect));
+  }, []);
+
+  const handleSelectIncident = useCallback(
+    (inc: TopologyIncident) => {
+      setIncidentsAnchor(null);
+      // Se estamos dentro de outro anel isolado, volta para Geral ou muda para o anel do incidente
+      if (activeRing && inc.ringId && activeRing !== inc.ringId) {
+        setActiveRing(null);
+      } else if (activeRing && !inc.ringId) {
+        setActiveRing(null);
+      }
+      if (inc.focusNodeIds.length > 0) {
+        setFocusedNodeId(inc.focusNodeIds[0]);
+        window.setTimeout(() => focusNodesByIds(inc.focusNodeIds), 60);
+      }
+    },
+    [activeRing, focusNodesByIds]
+  );
 
   const handleSearchChange = useCallback(
     (query: string) => {
@@ -597,7 +676,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       if (!q || q.length < 2) {
         return;
       }
-      const matchedNode = parsed.nodes.find(
+      const matchedNode = layoutNodes.find(
         (n) =>
           n.hostname.toLowerCase().includes(q) ||
           n.label.toLowerCase().includes(q) ||
@@ -616,7 +695,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         focusNodesByIds([matchedDev.parent_node_id]);
       }
     },
-    [parsed.nodes, parsed.edgeDevices, focusNodesByIds]
+    [layoutNodes, parsed.edgeDevices, focusNodesByIds]
   );
 
   const handleToggleTheme = useCallback(() => {
@@ -663,7 +742,6 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     min-height: 0;
     position: relative;
 
-    /* Hierarquia rígida: linhas SVG sempre atrás de switches e badges */
     .react-flow__edges {
       z-index: 1 !important;
     }
@@ -704,7 +782,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     position: absolute;
     left: 54px;
     bottom: 14px;
-    z-index: 12;
+    z-index: 25;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -732,6 +810,8 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     padding: 24px;
   `;
 
+  const activeOpenRingRisk = activeRing ? graphAnalysis.openRingRisks[activeRing] : undefined;
+
   return (
     <div ref={containerRef} className={rootClass}>
       <HeaderStrip
@@ -742,20 +822,30 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         salaName={effectiveSala}
         breadcrumb={breadcrumb}
         stats={stats}
+        lastUpdatedMs={telemetry.lastUpdatedMs}
         rings={rings}
         activeRing={activeRing}
         focusedNodeLabel={focusedNodeLabel}
         searchQuery={searchQuery}
         isFullscreen={isFullscreen}
+        isIncidentsOpen={Boolean(incidentsAnchor)}
         onSelectLayer={setVisualLayer}
         onSelectLineStyle={setLineStyle}
         onSelectRing={handleSelectRing}
         onClearFocus={() => setFocusedNodeId(null)}
-        onFocusAlerts={handleFocusAlerts}
+        onToggleIncidents={handleToggleIncidents}
         onSearchChange={handleSearchChange}
         onToggleTheme={handleToggleTheme}
         onToggleFullscreen={handleToggleFullscreen}
         onBreadcrumbClick={handleDrillToSala}
+      />
+
+      <IncidentsPopover
+        anchorRect={incidentsAnchor}
+        incidents={graphAnalysis.incidents}
+        tokens={tokens}
+        onSelectIncident={handleSelectIncident}
+        onClose={() => setIncidentsAnchor(null)}
       />
 
       <div className={canvasWrapClass}>
@@ -817,13 +907,113 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
                     return tokens.warning;
                   }
                   if (st === 'up') {
-                    return tokens.ok;
+                    return visualLayer === 'operation' ? '#64748b' : tokens.ok;
                   }
                   return tokens.nodata;
                 }}
               />
             )}
           </ReactFlow>
+        )}
+
+        {options.simulationPreset && options.simulationPreset !== 'off' && (
+          <div
+            className={css`
+              position: absolute;
+              top: 12px;
+              right: 14px;
+              z-index: 25;
+              padding: 4px 10px;
+              border-radius: 999px;
+              font-size: 11px;
+              font-weight: 700;
+              background: color-mix(in srgb, ${tokens.warning} 18%, ${tokens.surfaceBg});
+              border: 1px solid color-mix(in srgb, ${tokens.warning} 55%, transparent);
+              color: ${tokens.warning};
+              box-shadow: ${tokens.shadow};
+            `}
+          >
+            🧪 MODO SIMULAÇÃO ({options.simulationPreset === 'incident_demo' ? '2 Incidentes + 1 Down' : 'Tudo OK'})
+          </div>
+        )}
+
+        {ringView && activeRing && (
+          <div
+            className={css`
+              position: absolute;
+              top: 12px;
+              left: 50%;
+              transform: translateX(-50%);
+              z-index: 25;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              gap: 4px;
+              max-width: 78%;
+              padding: 7px 16px;
+              border-radius: 12px;
+              background: ${tokens.surfaceBg};
+              border: 1px solid
+                ${graphAnalysis.openRingIds.has(activeRing) || !ringView.isRedundantRing
+                  ? tokens.warning
+                  : tokens.ok};
+              box-shadow: ${tokens.shadow};
+              font-size: 12px;
+              color: ${tokens.textPrimary};
+              backdrop-filter: blur(8px);
+            `}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontWeight: 700 }}>
+              <span>{ringView.isRedundantRing ? `🔵 Anel: ${activeRing}` : `🌿 Grupo: ${activeRing}`}</span>
+              <span style={{ color: tokens.textSecondary, fontWeight: 600 }}>
+                {ringView.ringNodeCount} switches + {ringView.aggregatorCount} agregador(es)
+              </span>
+              {!ringView.isRedundantRing ? (
+                <span style={{ color: tokens.warning }}>
+                  ⚠ Sem redundância (topologia radial/linear — não forma anel fechado)
+                </span>
+              ) : graphAnalysis.openRingIds.has(activeRing) ? (
+                <span style={{ color: tokens.warning }}>🔓 ANEL ABERTO (Enlace interrompido)</span>
+              ) : (
+                <span style={{ color: tokens.ok }}>✓ Anel redundante fechado</span>
+              )}
+              <button
+                type="button"
+                onClick={() => handleSelectRing(null)}
+                style={{
+                  background: 'transparent',
+                  border: `1px solid ${tokens.surfaceBorderStrong}`,
+                  borderRadius: 6,
+                  padding: '2px 8px',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  color: tokens.textPrimary,
+                  cursor: 'pointer',
+                }}
+              >
+                ← Voltar ao Geral
+              </button>
+            </div>
+
+            {activeOpenRingRisk && (
+              <div style={{ fontSize: 11, color: tokens.warning, fontWeight: 600, textAlign: 'center' }}>
+                ⚠ Risco em 2ª falha: queda em {activeOpenRingRisk.criticalNextEdgeLabel} isolará até{' '}
+                {activeOpenRingRisk.maxIsolatedSwitches} switch(es) ({activeOpenRingRisk.isolatedSwitchLabels.join(', ')}) e{' '}
+                {activeOpenRingRisk.maxIsolatedEdgeDevices} ativo(s) de borda.
+              </div>
+            )}
+          </div>
+        )}
+
+        {visualLayer === 'operation' && (
+          <div className={legendClass}>
+            <strong style={{ color: tokens.textPrimary }}>Operação:</strong>
+            <span>● Cinza = Operacional (OK)</span>
+            <span style={{ color: tokens.blocked }}>╌╌ 🔒 REP ALT (Standby normal)</span>
+            <span style={{ color: tokens.warning }}>● Alerta / Anel Aberto</span>
+            <span style={{ color: tokens.critical }}>● Fora (Down)</span>
+            <span style={{ color: tokens.nodata }}>◌ Sem dados</span>
+          </div>
         )}
 
         {visualLayer === 'media' && (
@@ -841,6 +1031,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
                 {item.label}
               </span>
             ))}
+            <span style={{ color: tokens.blocked }}>╌╌ 🔒 REP ALT</span>
           </div>
         )}
 

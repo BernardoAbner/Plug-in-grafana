@@ -662,7 +662,7 @@
       "speed_mbps": 100,
       "media_type": "FO_Multimodo_100Mb",
       "is_rf": false,
-      "is_blocked": false,
+      "is_blocked": true,
       "review_status": "confirmed"
     },
     {
@@ -740,7 +740,7 @@
       "speed_mbps": 100,
       "media_type": "FO_Multimodo_100Mb",
       "is_rf": false,
-      "is_blocked": false,
+      "is_blocked": true,
       "review_status": "confirmed"
     },
     {

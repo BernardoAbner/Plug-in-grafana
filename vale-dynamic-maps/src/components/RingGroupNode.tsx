@@ -31,25 +31,28 @@ const RingGroupNodeComponent: React.FC<NodeProps<RingGroupFlowNode>> = ({ data }
     ? 'rgba(255, 255, 255, 0.24)'
     : 'rgba(15, 23, 42, 0.22)';
 
+  const isAlarmingRing = hasDownNode || isOpenRing;
+  const effectiveDimmed = isDimmed && !isAlarmingRing;
+
   const containerClass = css`
     width: ${width}px;
     height: ${height}px;
     border-radius: 16px;
     border: 1.5px dashed
-      ${hasDownNode || isOpenRing
-        ? `color-mix(in srgb, ${accentColor} 58%, transparent)`
+      ${isAlarmingRing
+        ? `color-mix(in srgb, ${accentColor} 65%, transparent)`
         : accentColor};
     background: ${hasDownNode
-      ? `color-mix(in srgb, ${tokens.critical} 4%, transparent)`
+      ? `color-mix(in srgb, ${tokens.critical} 4.5%, transparent)`
       : isOpenRing
-      ? `color-mix(in srgb, ${tokens.warning} 4%, transparent)`
+      ? `color-mix(in srgb, ${tokens.warning} 4.5%, transparent)`
       : tokens.mode === 'dark'
-      ? 'rgba(255, 255, 255, 0.016)'
-      : 'rgba(15, 23, 42, 0.022)'};
+      ? 'rgba(255, 255, 255, 0.014)'
+      : 'rgba(15, 23, 42, 0.02)'};
     pointer-events: none;
     position: relative;
-    opacity: ${isDimmed ? 0.14 : 1};
-    filter: ${isDimmed ? 'blur(1.5px)' : 'none'};
+    opacity: ${effectiveDimmed ? 0.14 : isDimmed && isAlarmingRing ? 0.9 : 1};
+    filter: ${effectiveDimmed ? 'blur(1.5px)' : 'none'};
     transition: opacity 200ms ease, filter 200ms ease, border-color 200ms ease;
   `;
 

@@ -17,6 +17,7 @@ export interface TelemetryIndex {
   byNodeId: Record<string, SwitchTelemetry>;
   byEdgeId: Record<string, EdgeTelemetry>;
   byDeviceId: Record<string, EdgeDeviceTelemetry>;
+  lastUpdatedMs?: number;
 }
 
 interface ExtractedSeriesItem {
@@ -76,12 +77,26 @@ function isTopologyTableFrame(frame: DataFrame): boolean {
  * Extrai séries numéricas de telemetria Zabbix (suporta History e Trends: Value, avg, min, max)
  * sem jamais fazer fallback cruzado por refId.
  */
-function extractTelemetryItems(series: DataFrame[]): ExtractedSeriesItem[] {
+function extractTelemetryItems(series: DataFrame[]): { items: ExtractedSeriesItem[]; maxTimeMs?: number } {
   const items: ExtractedSeriesItem[] = [];
+  let maxTimeMs: number | undefined;
 
   for (const frame of series) {
     if (!frame || frame.length === 0 || isTopologyTableFrame(frame)) {
       continue;
+    }
+
+    // Captura maior timestamp real do datasource Zabbix
+    for (const tf of frame.fields) {
+      if (tf.type === 'time' || tf.name.toLowerCase() === 'time') {
+        const lastT = getLastNonNullNumber(tf);
+        if (lastT !== undefined && lastT > 1_000_000_000) {
+          const ms = lastT < 10_000_000_000 ? lastT * 1000 : lastT;
+          if (maxTimeMs === undefined || ms > maxTimeMs) {
+            maxTimeMs = ms;
+          }
+        }
+      }
     }
 
     const numericFields = frame.fields.filter((f) => f.type === 'number');
@@ -134,7 +149,7 @@ function extractTelemetryItems(series: DataFrame[]): ExtractedSeriesItem[] {
     }
   }
 
-  return items;
+  return { items, maxTimeMs };
 }
 
 function matchHost(
@@ -228,7 +243,7 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
     rfSnr: compileRegex(patterns.rfSnrPattern),
   };
 
-  const items = extractTelemetryItems(input.series);
+  const { items, maxTimeMs } = extractTelemetryItems(input.series);
   const byNodeId: Record<string, SwitchTelemetry> = {};
 
   for (const node of input.nodes) {
@@ -256,6 +271,9 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
 
       if (ifaceNorm) {
         const port = getOrCreatePort(sw, ifaceNorm);
+        if (/(\[?\bREP[\s_-]*ALT\b\]?|\bRSTP[\s_-]*BLK\b)/i.test(metric)) {
+          port.isRepAlt = true;
+        }
         if (rx.rx?.test(metric)) {
           port.rxBps = item.lastValue;
         } else if (rx.tx?.test(metric)) {
@@ -350,8 +368,9 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
     const isHalfDuplex = srcPort?.duplex === 2 || dstPort?.duplex === 2;
     const hasL1Error = totalErrors > 0 || isHalfDuplex;
 
+    const isRepBlocked = Boolean(edge.is_blocked || srcPort?.isRepAlt || dstPort?.isRepAlt);
     let status: EdgeTelemetry['status'] = 'nodata';
-    if (edge.is_blocked) {
+    if (isRepBlocked) {
       // [REP ALT] / RSTP Blocking é redundância saudável!
       status = 'blocked';
     } else if (
@@ -416,5 +435,5 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
     };
   }
 
-  return { byNodeId, byEdgeId, byDeviceId };
+  return { byNodeId, byEdgeId, byDeviceId, lastUpdatedMs: maxTimeMs };
 }

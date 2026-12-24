@@ -5,15 +5,21 @@ export interface EdgeRoutingSlot {
   targetOffsetX: number;
   laneIndex: number;
   laneCount: number;
-  /** Posição pré-calculada sem colisão (coordenadas do canvas) para o badge do enlace */
-  labelX?: number;
-  labelY?: number;
+  /**
+   * Parâmetro t ∈ [0.22, 0.78] ao longo da PRÓPRIA linha (P(t) = S + t*(T - S)).
+   * Mantém o badge SEMPRE cravado em cima do seu próprio enlace, evitando colisão
+   * com badges vizinhos sem nunca "flutuar" fora da linha.
+   */
+  labelT: number;
 }
 
-const DEFAULT_CARD_W = 248;
-const DEFAULT_CARD_H = 88;
-const LABEL_BOX_W = 114;
-const LABEL_BOX_H = 26;
+const DEFAULT_CARD_W = 220;
+const DEFAULT_CARD_H = 78;
+const LABEL_BOX_W = 104;
+const LABEL_BOX_H = 24;
+
+// Candidatos de t ao longo da própria linha (priorizando o centro 0.50)
+const CANDIDATE_TS = [0.5, 0.36, 0.64, 0.28, 0.72, 0.43, 0.57, 0.22, 0.78];
 
 /**
  * Centraliza automaticamente os switches CORE e DISTRIBUIÇÃO sobre a largura total
@@ -87,27 +93,23 @@ export function organizeHierarchyPositions(
   });
 }
 
-function overlapsRect(
-  cx: number,
-  cy: number,
-  bw: number,
-  bh: number,
-  rx: number,
-  ry: number,
-  rw: number,
-  rh: number
-): boolean {
+function overlapsLabel(ax: number, ay: number, bx: number, by: number): boolean {
+  return Math.abs(ax - bx) < LABEL_BOX_W && Math.abs(ay - by) < LABEL_BOX_H;
+}
+
+function overlapsNode(cx: number, cy: number, node: TopologyNode, cardW: number, cardH: number): boolean {
   return (
-    cx + bw / 2 > rx &&
-    cx - bw / 2 < rx + rw &&
-    cy + bh / 2 > ry &&
-    cy - bh / 2 < ry + rh
+    cx + LABEL_BOX_W / 2 > node.x - 4 &&
+    cx - LABEL_BOX_W / 2 < node.x + cardW + 4 &&
+    cy + LABEL_BOX_H / 2 > node.y - 4 &&
+    cy - LABEL_BOX_H / 2 < node.y + cardH + 4
   );
 }
 
 /**
- * Calcula offsets de saída/chegada, trilhos horizontais (lanes) separados
- * e posições 2D livres de colisão para os badges de todos os enlaces.
+ * Calcula offsets de pinos, lanes ortogonais e o parâmetro `labelT` ao longo de cada linha
+ * para que cada badge de porta (`Gi1/1 ↔ Gi1/2`) fique SEMPRE exatamente sobre o seu próprio cabo
+ * sem colidir com badges vizinhos nem com cards de switches.
  */
 export function computeOrthogonalEdgeSlots(
   nodes: TopologyNode[],
@@ -126,7 +128,7 @@ export function computeOrthogonalEdgeSlots(
     const src = nodeMap.get(edge.source_id);
     const dst = nodeMap.get(edge.target_id);
     if (!src || !dst) {
-      result[edge.edge_id] = { sourceOffsetX: 0, targetOffsetX: 0, laneIndex: 0, laneCount: 1 };
+      result[edge.edge_id] = { sourceOffsetX: 0, targetOffsetX: 0, laneIndex: 0, laneCount: 1, labelT: 0.5 };
       continue;
     }
 
@@ -153,7 +155,7 @@ export function computeOrthogonalEdgeSlots(
   for (const [, list] of outgoingByNode.entries()) {
     list.sort((a, b) => (nodeMap.get(a.target_id)?.x ?? 0) - (nodeMap.get(b.target_id)?.x ?? 0));
     const count = list.length;
-    const maxSpread = Math.min(cardWidth * 0.65, Math.max(0, (count - 1) * 20));
+    const maxSpread = Math.min(cardWidth * 0.65, Math.max(0, (count - 1) * 18));
     list.forEach((e, idx) => {
       const offset = count <= 1 ? 0 : -maxSpread / 2 + (idx / (count - 1)) * maxSpread;
       srcOffsetMap.set(e.edge_id, Math.round(offset));
@@ -163,7 +165,7 @@ export function computeOrthogonalEdgeSlots(
   for (const [, list] of incomingByNode.entries()) {
     list.sort((a, b) => (nodeMap.get(a.source_id)?.x ?? 0) - (nodeMap.get(b.source_id)?.x ?? 0));
     const count = list.length;
-    const maxSpread = Math.min(cardWidth * 0.55, Math.max(0, (count - 1) * 18));
+    const maxSpread = Math.min(cardWidth * 0.55, Math.max(0, (count - 1) * 16));
     list.forEach((e, idx) => {
       const offset = count <= 1 ? 0 : -maxSpread / 2 + (idx / (count - 1)) * maxSpread;
       dstOffsetMap.set(e.edge_id, Math.round(offset));
@@ -195,137 +197,69 @@ export function computeOrthogonalEdgeSlots(
         targetOffsetX: dstOffsetMap.get(e.edge_id) ?? 0,
         laneIndex: laneLookup.get(e.edge_id) ?? 0,
         laneCount: laneLookup.has(e.edge_id) ? laneCount : 1,
+        labelT: 0.5,
       };
     }
   }
 
-  // 3) Calcula posição inicial de cada badge e executa Anti-Colisão 2D (badge vs badge e badge vs switch)
-  interface PlacedLabel {
-    edgeId: string;
-    x: number;
-    y: number;
-    minX: number;
-    maxX: number;
-    minY: number;
-    maxY: number;
-  }
+  // Posicionamento paramétrico 1D ao longo da PRÓPRIA linha (P(t) = S + t*(T - S))
+  const placedPoints: Array<{ x: number; y: number }> = [];
 
-  const placed: PlacedLabel[] = [];
+  // Processa primeiro linhas mais curtas (têm menos margem para deslizar) e depois as mais longas
+  const sortedEdges = [...edges].sort((a, b) => {
+    const sa = nodeMap.get(a.source_id);
+    const da = nodeMap.get(a.target_id);
+    const sb = nodeMap.get(b.source_id);
+    const db = nodeMap.get(b.target_id);
+    const lenA = sa && da ? Math.hypot(da.x - sa.x, da.y - sa.y) : 0;
+    const lenB = sb && db ? Math.hypot(db.x - sb.x, db.y - sb.y) : 0;
+    return lenA - lenB;
+  });
 
-  for (const edge of edges) {
+  for (const edge of sortedEdges) {
     const src = nodeMap.get(edge.source_id);
     const dst = nodeMap.get(edge.target_id);
     if (!src || !dst) {
       continue;
     }
-    const slot = result[edge.edge_id];
-    const isHorizontal = Math.abs(src.y - dst.y) < 55 && Math.abs(src.x - dst.x) > 40;
 
-    let lx: number;
-    let ly: number;
-    let minX: number;
-    let maxX: number;
-    let minY: number;
-    let maxY: number;
+    const sx = src.x + cardWidth / 2;
+    const sy = src.y + cardHeight / 2;
+    const tx = dst.x + cardWidth / 2;
+    const ty = dst.y + cardHeight / 2;
 
-    if (isHorizontal) {
-      const leftNode = src.x <= dst.x ? src : dst;
-      const rightNode = src.x <= dst.x ? dst : src;
-      lx = (leftNode.x + cardWidth + rightNode.x) / 2;
-      ly = (src.y + dst.y) / 2 + cardHeight / 2;
-      minX = leftNode.x + cardWidth + 10;
-      maxX = Math.max(minX, rightNode.x - 10);
-      minY = Math.min(src.y, dst.y) - 18;
-      maxY = Math.max(src.y, dst.y) + cardHeight + 18;
-    } else {
-      const topNode = src.y <= dst.y ? src : dst;
-      const botNode = src.y <= dst.y ? dst : src;
-      const sx = src.x + cardWidth / 2 + slot.sourceOffsetX;
-      const tx = dst.x + cardWidth / 2 + slot.targetOffsetX;
-      const sy = topNode.y + cardHeight;
-      const ty = botNode.y;
-      const corridorH = Math.max(24, ty - sy);
-      const margin = Math.min(22, corridorH * 0.16);
-      const frac = slot.laneCount <= 1 ? 0.5 : (slot.laneIndex + 0.5) / slot.laneCount;
-      const bendY = sy + margin + Math.max(8, corridorH - margin * 2) * frac;
+    let bestT = 0.5;
+    let bestScore = Number.POSITIVE_INFINITY;
+    let bestPoint = { x: (sx + tx) / 2, y: (sy + ty) / 2 };
 
-      if (Math.abs(sx - tx) < 12) {
-        lx = (sx + tx) / 2;
-        ly = (sy + ty) / 2;
-      } else if (slot.laneCount > 2) {
-        // Coloca sobre o segmento horizontal em posição escalonada ao longo da largura da própria linha
-        const t = 0.25 + ((slot.laneIndex % 4) * 0.18);
-        lx = sx + (tx - sx) * t;
-        ly = bendY;
-      } else {
-        lx = (sx + tx) / 2;
-        ly = bendY;
-      }
+    for (const t of CANDIDATE_TS) {
+      const px = sx + (tx - sx) * t;
+      const py = sy + (ty - sy) * t;
 
-      minX = Math.min(sx, tx) - 40;
-      maxX = Math.max(sx, tx) + 40;
-      minY = sy + 10;
-      maxY = Math.max(minY, ty - 10);
-    }
-
-    placed.push({ edgeId: edge.edge_id, x: lx, y: ly, minX, maxX, minY, maxY });
-  }
-
-  // Iterações de resolução de colisão 2D (badge-vs-badge e badge-vs-switch)
-  for (let iter = 0; iter < 18; iter++) {
-    let moved = false;
-
-    // A) Badge vs Badge
-    for (let i = 0; i < placed.length; i++) {
-      for (let j = i + 1; j < placed.length; j++) {
-        const a = placed[i];
-        const b = placed[j];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const overlapX = LABEL_BOX_W - Math.abs(dx);
-        const overlapY = LABEL_BOX_H - Math.abs(dy);
-
-        if (overlapX > 0 && overlapY > 0) {
-          moved = true;
-          // Prefere separar no eixo com menor sobreposição ou deslocar horizontalmente se houver espaço
-          if (overlapY <= overlapX && (a.maxY - a.minY > LABEL_BOX_H || b.maxY - b.minY > LABEL_BOX_H)) {
-            const pushY = overlapY / 2 + 2;
-            const dir = dy >= 0 ? 1 : -1;
-            a.y = Math.max(a.minY, Math.min(a.maxY, a.y - dir * pushY));
-            b.y = Math.max(b.minY, Math.min(b.maxY, b.y + dir * pushY));
-          } else {
-            const pushX = overlapX / 2 + 3;
-            const dir = dx >= 0 ? 1 : -1;
-            a.x -= dir * pushX;
-            b.x += dir * pushX;
-          }
+      let penalty = Math.abs(t - 0.5) * 4; // Leve preferência pelo centro da linha
+      for (const other of placedPoints) {
+        if (overlapsLabel(px, py, other.x, other.y)) {
+          penalty += 1000;
         }
       }
-    }
-
-    // B) Badge vs Card de Switch (nunca sobrepor um switch)
-    for (const lbl of placed) {
       for (const node of nodes) {
-        if (overlapsRect(lbl.x, lbl.y, LABEL_BOX_W, LABEL_BOX_H, node.x - 6, node.y - 6, cardWidth + 12, cardHeight + 12)) {
-          moved = true;
-          const nodeCenterY = node.y + cardHeight / 2;
-          if (lbl.y < nodeCenterY) {
-            lbl.y = node.y - LABEL_BOX_H / 2 - 8;
-          } else {
-            lbl.y = node.y + cardHeight + LABEL_BOX_H / 2 + 8;
-          }
+        if (overlapsNode(px, py, node, cardWidth, cardHeight)) {
+          penalty += 800;
+        }
+      }
+
+      if (penalty < bestScore) {
+        bestScore = penalty;
+        bestT = t;
+        bestPoint = { x: px, y: py };
+        if (penalty < 1) {
+          break;
         }
       }
     }
 
-    if (!moved) {
-      break;
-    }
-  }
-
-  for (const lbl of placed) {
-    result[lbl.edgeId].labelX = Math.round(lbl.x);
-    result[lbl.edgeId].labelY = Math.round(lbl.y);
+    result[edge.edge_id].labelT = bestT;
+    placedPoints.push(bestPoint);
   }
 
   return result;
