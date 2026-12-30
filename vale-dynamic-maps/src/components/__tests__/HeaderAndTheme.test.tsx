@@ -338,8 +338,7 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
       'DEV-3': { status: 'down', cableMovedSuspected: true },
     };
 
-    // 1) EdgeDevicesPopover exibe 100M Half Mismatch, 10M Legado, Cabo movido?, filtra e abre topologia de borda
-    const onOpenEdgeTopology = jest.fn();
+    // 1) EdgeDevicesPopover exibe 100M Half Mismatch, 10M Legado, Cabo movido? e filtra corretamente
     const { unmount } = render(
       <EdgeDevicesPopover
         id="node-devices:A02-SW05"
@@ -350,7 +349,6 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
         devices={devices}
         byDeviceId={byDeviceId}
         tokens={DARK_TOKENS}
-        onOpenEdgeTopology={onOpenEdgeTopology}
         onClose={jest.fn()}
       />
     );
@@ -361,16 +359,13 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
     fireEvent.click(screen.getByRole('button', { name: '100M Half (1)' }));
     expect(screen.getByText('PLC-BRITADOR-01')).toBeTruthy();
     expect(screen.queryByText('RELE-LEGADO-01')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Ver topologia de borda' }));
-    expect(onOpenEdgeTopology).toHaveBeenCalledTimes(1);
     unmount();
 
-    // 2) HeaderStrip: Ctrl+K foca busca, dropdown lista borda e contadores clicáveis funcionam
+    // 2) HeaderStrip: Ctrl+K foca busca, dropdown lista borda, Saúde L1 exibe badge de contagem e contadores clicáveis funcionam
     const onSelectSearchEdgeDevice = jest.fn();
     const onToggleEdgeDevicesSummary = jest.fn();
     const onClickOpenRingsCounter = jest.fn();
-    const onClickL1Counter = jest.fn();
+    const onSelectLayer = jest.fn();
     const detailed = searchTopologyDetailed('BRITADOR', nodes, devices);
 
     render(
@@ -392,13 +387,12 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
         searchResults={detailed}
         isFullscreen={false}
         isIncidentsOpen={false}
-        onSelectLayer={jest.fn()}
+        onSelectLayer={onSelectLayer}
         onSelectRing={jest.fn()}
         onClearFocus={jest.fn()}
         onToggleIncidents={jest.fn()}
         onToggleEdgeDevicesSummary={onToggleEdgeDevicesSummary}
         onClickOpenRingsCounter={onClickOpenRingsCounter}
-        onClickL1Counter={onClickL1Counter}
         onSearchChange={jest.fn()}
         onSelectSearchEdgeDevice={onSelectSearchEdgeDevice}
         onToggleTheme={jest.fn()}
@@ -421,7 +415,9 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
     fireEvent.click(screen.getByTitle('Ir para o próximo anel aberto'));
     expect(onClickOpenRingsCounter).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByTitle('Alternar para camada Saúde L1'));
-    expect(onClickL1Counter).toHaveBeenCalledTimes(1);
+    // Saúde L1 unificado com contador de erros L1 na própria aba (sem duplicar "Erros L1" na sub-barra)
+    expect(screen.queryByText(/Erros L1:/i)).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Saúde L1/i }));
+    expect(onSelectLayer).toHaveBeenCalledWith('l1');
   });
 });

@@ -65,9 +65,7 @@ interface HeaderStripProps {
   onClearFocus: () => void;
   onToggleIncidents: (anchorRect: DOMRect) => void;
   onToggleEdgeDevicesSummary?: (anchorRect: DOMRect) => void;
-  onClickSwitchesCounter?: () => void;
   onClickOpenRingsCounter?: () => void;
-  onClickL1Counter?: () => void;
   onSearchChange: (q: string) => void;
   onSearchSubmit?: () => void;
   onSelectSearchNode?: (nodeId: string) => void;
@@ -116,9 +114,7 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
   onClearFocus,
   onToggleIncidents,
   onToggleEdgeDevicesSummary,
-  onClickSwitchesCounter,
   onClickOpenRingsCounter,
-  onClickL1Counter,
   onSearchChange,
   onSearchSubmit,
   onSelectSearchNode,
@@ -615,7 +611,23 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
                 className={segmentBtnClass(visualLayer === layer.id)}
                 onClick={() => onSelectLayer(layer.id)}
               >
-                {layer.label}
+                <span>{layer.label}</span>
+                {layer.id === 'l1' && stats.l1Errors > 0 && (
+                  <span
+                    style={{
+                      marginLeft: 5,
+                      padding: '0 5px',
+                      borderRadius: 999,
+                      fontSize: 10,
+                      fontWeight: 800,
+                      color: tokens.warning,
+                      background: `color-mix(in srgb, ${tokens.warning} 16%, transparent)`,
+                      border: `1px solid color-mix(in srgb, ${tokens.warning} 45%, transparent)`,
+                    }}
+                  >
+                    {stats.l1Errors}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -872,17 +884,8 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
         </div>
 
         <div className={statusBarClass} aria-label="Resumo operacional">
-          <button
-            type="button"
-            className={statusCounterBtnClass(false)}
-            onClick={() => onClickSwitchesCounter?.()}
-            title={
-              stats.switchesDown > 0 || stats.switchesWarning > 0
-                ? 'Centralizar nos switches fora ou em alerta'
-                : 'Todos os switches estão operacionais'
-            }
-          >
-            <span>Switches</span>
+          <span>
+            Switches{' '}
             <strong style={{ color: tokens.textPrimary }}>
               {stats.switchesOk}/{stats.switchesTotal}
             </strong>
@@ -895,7 +898,7 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
             {stats.switchesNoData > 0 && (
               <span style={{ color: tokens.nodata }}> · {stats.switchesNoData} N/D</span>
             )}
-          </button>
+          </span>
 
           <span className={statusDividerClass} />
 
@@ -940,25 +943,6 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
               {stats.edgeDevicesOk}/{stats.edgeDevicesTotal}
             </strong>
           </button>
-
-          {stats.l1Errors > 0 && (
-            <>
-              <span className={statusDividerClass} />
-              <button
-                type="button"
-                className={statusCounterBtnClass(visualLayer === 'l1', tokens.warning)}
-                onClick={() => onClickL1Counter?.()}
-                title={
-                  visualLayer === 'l1'
-                    ? 'Voltar para camada Operação'
-                    : 'Alternar para camada Saúde L1'
-                }
-                style={{ fontWeight: 700 }}
-              >
-                Erros L1: {stats.l1Errors}
-              </button>
-            </>
-          )}
         </div>
       </div>
     </div>
