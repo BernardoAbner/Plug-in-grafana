@@ -13,6 +13,7 @@ import { TopologyThemeTokens } from '../theme/tokens';
 import { formatEdgeBps } from '../utils/edgeLabelLayout';
 import { GraphAnalysisResult, TopologyIncident } from '../utils/graphIntelligence';
 import { FloatingPopover } from './FloatingPopover';
+import { EdgeDevicesPopover } from './EdgeDevicesPopover';
 import { IncidentsPopover } from './IncidentsPopover';
 import { usePopoverActions, usePopoverState } from './PopoverContext';
 import {
@@ -23,11 +24,8 @@ import {
   CheckCircleIcon,
   CoreSwitchIcon,
   DistSwitchIcon,
-  EdgeDeviceIcon,
   ExternalLinkIcon,
-  HelpCircleIcon,
   LockIcon,
-  PlugIcon,
   RadioTowerIcon,
   RootCauseIcon,
   RouteIcon,
@@ -50,6 +48,7 @@ interface TopologyPopoverHostProps {
   onIsolatePath?: (nodeId: string) => void;
   canIsolateNode?: (nodeId: string) => boolean;
   onDrillToSala: (targetSala: string) => void;
+  initialEdgeDeviceFilter?: string;
 }
 
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
@@ -116,6 +115,7 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
   onIsolatePath,
   canIsolateNode,
   onDrillToSala,
+  initialEdgeDeviceFilter = '',
 }) => {
   const active = usePopoverState();
   const { cancelClosePreview, scheduleClosePreview, closePopover } = usePopoverActions();
@@ -132,7 +132,12 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
     bottom: number;
   } | null>(null);
 
-  const isCanvasAnchored = Boolean(active && active.id !== 'header-alerts' && canvasContainerRef?.current);
+  const isCanvasAnchored = Boolean(
+    active &&
+      active.id !== 'header-alerts' &&
+      active.id !== 'header-edge-devices' &&
+      canvasContainerRef?.current
+  );
 
   if (active && isCanvasAnchored && canvasContainerRef?.current) {
     if (
@@ -271,6 +276,33 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
         onSelectIncident={(inc) => {
           closePopover();
           onSelectIncident(inc);
+        }}
+        onClose={handleClose}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      />
+    );
+  }
+
+  // 1b) POPOVER GLOBAL DE DISPOSITIVOS DE BORDA (HEADER "Borda X/Y")
+  if (active.id === 'header-edge-devices') {
+    const nodesById = new Map(nodes.map((n) => [n.node_id, n]));
+    return (
+      <EdgeDevicesPopover
+        key="header-edge-devices"
+        id={active.id}
+        open
+        mode={active.mode}
+        anchorRect={active.anchorRect}
+        followMapAnchor={false}
+        title="Dispositivos de Borda — Visão Geral"
+        devices={edgeDevices}
+        nodesById={nodesById}
+        byDeviceId={byDeviceId}
+        tokens={tokens}
+        showParentSwitch
+        onSelectParentNode={(parentNodeId) => {
+          onFocusNode(parentNodeId);
         }}
         onClose={handleClose}
         onMouseEnter={handleMouseEnter}
@@ -530,7 +562,7 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
     );
   }
 
-  // 4) POPOVER DE DISPOSITIVOS DE BORDA DO NÓ (node-devices:<nodeId>)
+  // 4) POPOVER EXPANSÍVEL DE DISPOSITIVOS DE BORDA DO NÓ (node-devices:<nodeId>)
   if (active.id.startsWith('node-devices:')) {
     const nodeId = active.id.slice('node-devices:'.length);
     const node = nodes.find((n) => n.node_id === nodeId);
@@ -539,157 +571,23 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
     }
 
     const devices = edgeDevices.filter((d) => d.parent_node_id === nodeId);
-    let okCount = 0;
-    let downCount = 0;
-    const byCategory = new Map<string, number>();
-
-    for (const dev of devices) {
-      const st = byDeviceId[dev.device_id]?.status ?? 'nodata';
-      if (st === 'up') {
-        okCount += 1;
-      } else if (st === 'down') {
-        downCount += 1;
-      }
-      const cat = (dev.device_type || 'Outro').trim();
-      byCategory.set(cat, (byCategory.get(cat) ?? 0) + 1);
-    }
-
-    const sortedDevices = [...devices].sort((a, b) => {
-      const sa = byDeviceId[a.device_id]?.status ?? 'nodata';
-      const sb = byDeviceId[b.device_id]?.status ?? 'nodata';
-      const rank = (s: string) => (s === 'down' ? 0 : s === 'warning' ? 1 : s === 'nodata' ? 2 : 3);
-      return rank(sa) - rank(sb) || a.switch_port.localeCompare(b.switch_port, undefined, { numeric: true });
-    });
-
-    const accent = downCount > 0 ? tokens.critical : tokens.accent;
-
     return (
-      <FloatingPopover
+      <EdgeDevicesPopover
+        key={`${active.id}:${initialEdgeDeviceFilter}`}
         id={active.id}
         open
         mode={active.mode}
         anchorRect={effectiveAnchorRect}
         followMapAnchor={isCanvasAnchored}
-        preferredPlacement="right"
-        minWidth={220}
-        maxWidth={300}
-        maxHeightVh={45}
         title={`Dispositivos de Borda — ${node.label || node.hostname}`}
-        subtitle={`${devices.length} ativo(s) · ${okCount} OK${downCount > 0 ? ` · ${downCount} Fora` : ''}`}
-        titleIcon={<PlugIcon size={16} color={accent} />}
-        accentColor={accent}
+        devices={devices}
+        byDeviceId={byDeviceId}
         tokens={tokens}
+        initialQuery={initialEdgeDeviceFilter}
         onClose={handleClose}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-      >
-        {byCategory.size > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-            {Array.from(byCategory.entries())
-              .sort((a, b) => b[1] - a[1])
-              .map(([cat, count]) => (
-                <span
-                  key={cat}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '3px 9px',
-                    borderRadius: 999,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    background: tokens.surfaceBg,
-                    border: `1px solid ${tokens.surfaceBorderStrong}`,
-                    color: tokens.textSecondary,
-                  }}
-                >
-                  <EdgeDeviceIcon size={12} />
-                  <span>
-                    {cat}: {count}
-                  </span>
-                </span>
-              ))}
-          </div>
-        )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {sortedDevices.map((dev) => {
-            const dTel = byDeviceId[dev.device_id];
-            const st = dTel?.status ?? 'nodata';
-            const stColor =
-              st === 'down' ? tokens.critical : st === 'up' ? tokens.ok : st === 'warning' ? tokens.warning : tokens.nodata;
-            return (
-              <div
-                key={dev.device_id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  padding: '8px 10px',
-                  borderRadius: 7,
-                  background: tokens.surfaceBg,
-                  border: `1px solid ${st === 'down' ? `color-mix(in srgb, ${tokens.critical} 48%, ${tokens.surfaceBorder})` : tokens.surfaceBorder}`,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
-                  {st === 'down' ? (
-                    <XCircleIcon size={15} color={stColor} />
-                  ) : st === 'up' ? (
-                    <CheckCircleIcon size={15} color={stColor} />
-                  ) : (
-                    <HelpCircleIcon size={15} color={stColor} />
-                  )}
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 700,
-                        color: tokens.textPrimary,
-                        lineHeight: 1.3,
-                        wordBreak: 'break-word',
-                      }}
-                    >
-                      {dev.name}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 12.5,
-                        color: tokens.textSecondary,
-                        fontFamily: MONO_FONT,
-                        marginTop: 1,
-                      }}
-                    >
-                      {dev.ip || 'sem IP'} · {dev.device_type || 'Borda'}
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 3, flexShrink: 0 }}>
-                  <span
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: 700,
-                      fontFamily: MONO_FONT,
-                      padding: '2px 7px',
-                      borderRadius: 5,
-                      background: tokens.chipBg,
-                      border: `1px solid ${tokens.chipBorder}`,
-                      color: tokens.textPrimary,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {dev.switch_port || 'porta?'}
-                  </span>
-                  {dTel?.cableMovedSuspected && (
-                    <span style={{ fontSize: 11, fontWeight: 700, color: tokens.warning }}>Cabo movido?</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </FloatingPopover>
+      />
     );
   }
 

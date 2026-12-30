@@ -1,9 +1,14 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { DARK_TOKENS, getThemeTokens, LIGHT_TOKENS, MEDIA_PALETTE, TOPOLOGY_LAYER_Z } from '../../theme/tokens';
-import { EdgeDevice, TopologyNode } from '../../types';
+import { EdgeDevice, EdgeDeviceTelemetry, TopologyNode } from '../../types';
 import { buildBreadcrumbItems } from '../../utils/breadcrumb';
-import { matchTopologySearch } from '../../utils/searchMatcher';
+import {
+  classifyEdgeDeviceDuplex,
+  matchTopologySearch,
+  searchTopologyDetailed,
+} from '../../utils/searchMatcher';
+import { EdgeDevicesPopover } from '../EdgeDevicesPopover';
 import { FloatingPopover } from '../FloatingPopover';
 import { HeaderStats, HeaderStrip } from '../HeaderStrip';
 
@@ -280,5 +285,138 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
 
     const dialogDark = screen.getByRole('dialog');
     expect(dialogDark.getAttribute('data-theme')).toBe('dark');
+  });
+
+  it('Fase 4: differentiates 100M Half-Duplex (Mismatch) vs 10M Half (Legacy), supports EdgeDevicesPopover filters, Ctrl+K search into edge devices, and clickable header counters', () => {
+    expect(classifyEdgeDeviceDuplex(100, 'Half')).toBe('duplex_mismatch');
+    expect(classifyEdgeDeviceDuplex(10, 'Half')).toBe('legacy_10m_half');
+    expect(classifyEdgeDeviceDuplex(10, 'Full')).toBe('legacy_10m_full');
+    expect(classifyEdgeDeviceDuplex(100, 'Full')).toBe('ok');
+
+    const nodes: TopologyNode[] = [makeNode('A02-SW05', '10.250.10.25', 'ANEL-02')];
+    const devices: EdgeDevice[] = [
+      {
+        device_id: 'DEV-1',
+        parent_node_id: 'A02-SW05',
+        switch_port: 'Fa0/3',
+        name: 'PLC-BRITADOR-01',
+        ip: '10.250.50.12',
+        device_type: 'PLC',
+        zabbix_host: 'PLC-BRITADOR-01',
+        speed_mbps: 100,
+        duplex: 'Half',
+        dep_nivel: 'porta',
+      },
+      {
+        device_id: 'DEV-2',
+        parent_node_id: 'A02-SW05',
+        switch_port: 'Fa0/4',
+        name: 'RELE-LEGADO-01',
+        ip: '10.250.50.13',
+        device_type: 'Rele',
+        zabbix_host: 'RELE-LEGADO-01',
+        speed_mbps: 10,
+        duplex: 'Half',
+        dep_nivel: 'porta',
+      },
+      {
+        device_id: 'DEV-3',
+        parent_node_id: 'A02-SW05',
+        switch_port: 'Fa0/5',
+        name: 'CAM-PATIO-01',
+        ip: '10.250.50.14',
+        device_type: 'Camera',
+        zabbix_host: 'CAM-PATIO-01',
+        speed_mbps: 100,
+        duplex: 'Full',
+        dep_nivel: 'porta',
+      },
+    ];
+    const byDeviceId: Record<string, EdgeDeviceTelemetry> = {
+      'DEV-1': { status: 'up', cableMovedSuspected: false },
+      'DEV-2': { status: 'up', cableMovedSuspected: false },
+      'DEV-3': { status: 'down', cableMovedSuspected: true },
+    };
+
+    // 1) EdgeDevicesPopover exibe 100M Half Mismatch, 10M Legado, Cabo movido?, e filtra corretamente
+    const { unmount } = render(
+      <EdgeDevicesPopover
+        id="node-devices:A02-SW05"
+        open
+        mode="pinned"
+        anchorRect={makeRect()}
+        title="Dispositivos de Borda — A02-SW05"
+        devices={devices}
+        byDeviceId={byDeviceId}
+        tokens={DARK_TOKENS}
+        onClose={jest.fn()}
+      />
+    );
+    expect(screen.getByText('100M Half · Mismatch')).toBeTruthy();
+    expect(screen.getByText('10M Half · Legado')).toBeTruthy();
+    expect(screen.getByText('Cabo movido?')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '100M Half (1)' }));
+    expect(screen.getByText('PLC-BRITADOR-01')).toBeTruthy();
+    expect(screen.queryByText('RELE-LEGADO-01')).toBeNull();
+    unmount();
+
+    // 2) HeaderStrip: Ctrl+K foca busca, dropdown lista borda e contadores clicáveis funcionam
+    const onSelectSearchEdgeDevice = jest.fn();
+    const onToggleEdgeDevicesSummary = jest.fn();
+    const onClickOpenRingsCounter = jest.fn();
+    const onClickL1Counter = jest.fn();
+    const detailed = searchTopologyDetailed('BRITADOR', nodes, devices);
+
+    render(
+      <HeaderStrip
+        tokens={DARK_TOKENS}
+        themeMode="dark"
+        visualLayer="operation"
+        breadcrumbItems={buildBreadcrumbItems({
+          salaTrail: ['sim-se01'],
+          activeSala: 'sim-se01',
+          activeRing: null,
+          focusedNodeLabel: null,
+        })}
+        stats={baseStats}
+        rings={[]}
+        activeRing={null}
+        focusedNodeLabel={null}
+        searchQuery="BRITADOR"
+        searchResults={detailed}
+        isFullscreen={false}
+        isIncidentsOpen={false}
+        onSelectLayer={jest.fn()}
+        onSelectRing={jest.fn()}
+        onClearFocus={jest.fn()}
+        onToggleIncidents={jest.fn()}
+        onToggleEdgeDevicesSummary={onToggleEdgeDevicesSummary}
+        onClickOpenRingsCounter={onClickOpenRingsCounter}
+        onClickL1Counter={onClickL1Counter}
+        onSearchChange={jest.fn()}
+        onSelectSearchEdgeDevice={onSelectSearchEdgeDevice}
+        onToggleTheme={jest.fn()}
+        onToggleFullscreen={jest.fn()}
+        onBreadcrumbClick={jest.fn()}
+      />
+    );
+
+    const searchInput = screen.getByLabelText('Buscar switch, IP ou dispositivo de borda');
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    expect(document.activeElement).toBe(searchInput);
+
+    fireEvent.focus(searchInput);
+    fireEvent.click(screen.getByRole('option', { name: /PLC-BRITADOR-01/i }));
+    expect(onSelectSearchEdgeDevice).toHaveBeenCalledWith('A02-SW05', 'PLC-BRITADOR-01');
+
+    fireEvent.click(screen.getByTitle('Abrir resumo global de dispositivos de borda da sala'));
+    expect(onToggleEdgeDevicesSummary).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTitle('Ir para o próximo anel aberto'));
+    expect(onClickOpenRingsCounter).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTitle('Alternar para camada Saúde L1'));
+    expect(onClickL1Counter).toHaveBeenCalledTimes(1);
   });
 });

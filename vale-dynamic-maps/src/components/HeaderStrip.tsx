@@ -1,16 +1,22 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { css } from '@emotion/css';
 import { ThemeMode, VisualLayer } from '../types';
 import { TopologyThemeTokens } from '../theme/tokens';
 import { BreadcrumbItem } from '../utils/breadcrumb';
+import { DetailedSearchMatch } from '../utils/searchMatcher';
 import {
+  AccessSwitchIcon,
   AlertTriangleIcon,
   ChevronRightIcon,
   ClockIcon,
   CloseIcon,
+  CoreSwitchIcon,
+  DistSwitchIcon,
+  EdgeDeviceIcon,
   MaximizeIcon,
   MinimizeIcon,
   MoonIcon,
+  RadioTowerIcon,
   RootCauseIcon,
   SearchIcon,
   SunIcon,
@@ -50,14 +56,22 @@ interface HeaderStripProps {
   activeRing: string | null;
   focusedNodeLabel: string | null;
   searchQuery: string;
+  searchResults?: DetailedSearchMatch | null;
   isFullscreen: boolean;
   isIncidentsOpen: boolean;
+  isEdgeDevicesSummaryOpen?: boolean;
   onSelectLayer: (layer: VisualLayer) => void;
   onSelectRing: (ringId: string | null) => void;
   onClearFocus: () => void;
   onToggleIncidents: (anchorRect: DOMRect) => void;
+  onToggleEdgeDevicesSummary?: (anchorRect: DOMRect) => void;
+  onClickSwitchesCounter?: (anchorRect: DOMRect) => void;
+  onClickOpenRingsCounter?: () => void;
+  onClickL1Counter?: () => void;
   onSearchChange: (q: string) => void;
   onSearchSubmit?: () => void;
+  onSelectSearchNode?: (nodeId: string) => void;
+  onSelectSearchEdgeDevice?: (parentNodeId: string, deviceName: string) => void;
   onToggleTheme: () => void;
   onToggleFullscreen: () => void;
   onBreadcrumbClick: (item: BreadcrumbItem) => void;
@@ -93,21 +107,63 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
   activeRing,
   focusedNodeLabel,
   searchQuery,
+  searchResults,
   isFullscreen,
   isIncidentsOpen,
+  isEdgeDevicesSummaryOpen = false,
   onSelectLayer,
   onSelectRing,
   onClearFocus,
   onToggleIncidents,
+  onToggleEdgeDevicesSummary,
+  onClickSwitchesCounter,
+  onClickOpenRingsCounter,
+  onClickL1Counter,
   onSearchChange,
   onSearchSubmit,
+  onSelectSearchNode,
+  onSelectSearchEdgeDevice,
   onToggleTheme,
   onToggleFullscreen,
   onBreadcrumbClick,
 }) => {
   const alertsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const edgeSummaryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const switchesCounterBtnRef = useRef<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
 
   const clockInfo = formatClock(lastUpdatedMs);
+
+  // Atalho global Ctrl+K / Cmd+K foca o campo de busca (entrando em switches e borda)
+  useEffect(() => {
+    const onGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => window.removeEventListener('keydown', onGlobalKeyDown);
+  }, []);
+
+  // Fecha o dropdown da busca ao clicar fora
+  useEffect(() => {
+    if (!searchFocused) {
+      return;
+    }
+    const onOutside = (e: MouseEvent) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [searchFocused]);
+
+  const showSearchDropdown = Boolean(searchFocused && searchQuery.trim().length > 0 && searchResults);
 
   const wrapperClass = css`
     display: flex;
@@ -239,17 +295,17 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
     position: relative;
     display: inline-flex;
     align-items: center;
-    width: clamp(148px, 14vw, 210px);
+    width: clamp(168px, 16vw, 236px);
     flex-shrink: 1;
   `;
 
   const searchInputClass = css`
     width: 100%;
     height: 28px;
-    padding: 0 ${searchQuery ? '26px' : '9px'} 0 28px;
+    padding: 0 ${searchQuery ? '26px' : '44px'} 0 28px;
     border-radius: 6px;
     font-size: 11.5px;
-    border: 1px solid ${searchQuery ? tokens.valeAccent : tokens.chipBorder};
+    border: 1px solid ${searchQuery || searchFocused ? tokens.valeAccent : tokens.chipBorder};
     background: ${tokens.surfaceElevated};
     color: ${tokens.textPrimary};
     outline: none;
@@ -261,6 +317,92 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
 
     &:focus {
       border-color: ${tokens.valeAccent};
+    }
+  `;
+
+  const searchKbdHintClass = css`
+    position: absolute;
+    right: 6px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-size: 9.5px;
+    font-weight: 700;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: ${tokens.textMuted};
+    background: ${tokens.chipBg};
+    border: 1px solid ${tokens.chipBorder};
+    pointer-events: none;
+  `;
+
+  const searchDropdownClass = css`
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
+    width: 340px;
+    max-width: 85vw;
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 6px;
+    border-radius: 9px;
+    background: ${tokens.surfaceElevated};
+    border: 1px solid ${tokens.surfaceBorderStrong};
+    box-shadow: ${tokens.popoverShadow};
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  `;
+
+  const searchSectionLabelClass = css`
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: ${tokens.textMuted};
+    padding: 4px 6px 2px;
+  `;
+
+  const searchResultItemClass = css`
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: ${tokens.textPrimary};
+    cursor: pointer;
+    transition: background 110ms ease, border-color 110ms ease;
+
+    &:hover {
+      background: ${tokens.chipBg};
+      border-color: ${tokens.chipActiveBorder};
+    }
+  `;
+
+  const statusCounterBtnClass = (active = false, toneColor?: string) => css`
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    border: 1px solid ${active ? tokens.chipActiveBorder : 'transparent'};
+    background: ${active ? tokens.chipActiveBg : 'transparent'};
+    color: ${toneColor ?? tokens.textSecondary};
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+
+    &:hover {
+      background: ${tokens.chipBg};
+      border-color: ${tokens.chipBorder};
+      color: ${toneColor ?? tokens.textPrimary};
     }
   `;
 
@@ -479,30 +621,35 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
             ))}
           </div>
 
-          <div className={searchWrapClass}>
+          <div ref={searchWrapRef} className={searchWrapClass}>
             <SearchIcon
               size={13}
               color={tokens.textMuted}
               style={{ position: 'absolute', left: 9, pointerEvents: 'none' }}
             />
             <input
+              ref={searchInputRef}
               type="text"
               className={searchInputClass}
               value={searchQuery}
+              onFocus={() => setSearchFocused(true)}
               onChange={(e) => onSearchChange(e.target.value)}
               onKeyDown={(e) => {
                 // Isola teclas (Backspace, Esc, Enter, letras) contra atalhos do Grafana / React Flow
                 e.stopPropagation();
                 if (e.key === 'Escape') {
                   onSearchChange('');
+                  setSearchFocused(false);
+                  searchInputRef.current?.blur();
                 } else if (e.key === 'Enter') {
+                  setSearchFocused(false);
                   onSearchSubmit?.();
                 }
               }}
               placeholder="Buscar switch, IP ou borda..."
               aria-label="Buscar switch, IP ou dispositivo de borda"
             />
-            {searchQuery.length > 0 && (
+            {searchQuery.length > 0 ? (
               <button
                 type="button"
                 className={searchClearBtnClass}
@@ -512,6 +659,126 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
               >
                 <CloseIcon size={12} />
               </button>
+            ) : (
+              <span className={searchKbdHintClass} aria-hidden="true">
+                Ctrl+K
+              </span>
+            )}
+
+            {showSearchDropdown && searchResults && (
+              <div className={searchDropdownClass} role="listbox" aria-label="Resultados da busca">
+                {searchResults.nodes.length === 0 && searchResults.edgeDevices.length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: tokens.textMuted, padding: '8px 6px', textAlign: 'center' }}>
+                    Nenhum switch ou dispositivo de borda encontrado.
+                  </div>
+                ) : (
+                  <>
+                    {searchResults.nodes.length > 0 && (
+                      <>
+                        <div className={searchSectionLabelClass}>
+                          Switches / Rádios ({searchResults.nodes.length})
+                        </div>
+                        {searchResults.nodes.map((node) => (
+                          <button
+                            key={node.node_id}
+                            type="button"
+                            role="option"
+                            aria-selected={false}
+                            className={searchResultItemClass}
+                            onClick={() => {
+                              setSearchFocused(false);
+                              onSelectSearchNode?.(node.node_id);
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                              {node.role === 'core' ? (
+                                <CoreSwitchIcon size={14} color={tokens.nodeIconCore} />
+                              ) : node.role === 'distribution' ? (
+                                <DistSwitchIcon size={14} color={tokens.nodeIconCore} />
+                              ) : node.role === 'radio' ? (
+                                <RadioTowerIcon size={14} color={tokens.nodeIcon} />
+                              ) : (
+                                <AccessSwitchIcon size={14} color={tokens.nodeIcon} />
+                              )}
+                              <span style={{ fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {node.label || node.hostname}
+                              </span>
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 10.5,
+                                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                                color: tokens.textSecondary,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {node.ip} · {node.ring_id}
+                            </span>
+                          </button>
+                        ))}
+                      </>
+                    )}
+
+                    {searchResults.edgeDevices.length > 0 && (
+                      <>
+                        <div className={searchSectionLabelClass}>
+                          Dispositivos de Borda ({searchResults.edgeDevices.length})
+                        </div>
+                        {searchResults.edgeDevices.map(({ device, parentNode }) => (
+                          <button
+                            key={device.device_id}
+                            type="button"
+                            role="option"
+                            aria-selected={false}
+                            className={searchResultItemClass}
+                            onClick={() => {
+                              setSearchFocused(false);
+                              onSelectSearchEdgeDevice?.(device.parent_node_id, device.name);
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                              <EdgeDeviceIcon size={13} color={tokens.valeAccent} />
+                              <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                                <span
+                                  style={{
+                                    fontSize: 11.5,
+                                    fontWeight: 700,
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {device.name}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: 10,
+                                    color: tokens.textMuted,
+                                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                                  }}
+                                >
+                                  {device.ip || 'sem IP'} · {device.device_type}
+                                </span>
+                              </span>
+                            </span>
+                            <span
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                                color: tokens.valeAccent,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {parentNode?.label || device.parent_node_id} ({device.switch_port})
+                            </span>
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
             )}
           </div>
         </div>
@@ -606,8 +873,18 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
         </div>
 
         <div className={statusBarClass} aria-label="Resumo operacional">
-          <span>
-            Switches{' '}
+          <button
+            ref={switchesCounterBtnRef}
+            type="button"
+            className={statusCounterBtnClass(false)}
+            onClick={() => {
+              if (switchesCounterBtnRef.current) {
+                onClickSwitchesCounter?.(switchesCounterBtnRef.current.getBoundingClientRect());
+              }
+            }}
+            title="Ver incidentes de switches"
+          >
+            <span>Switches</span>
             <strong style={{ color: tokens.textPrimary }}>
               {stats.switchesOk}/{stats.switchesTotal}
             </strong>
@@ -620,12 +897,21 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
             {stats.switchesNoData > 0 && (
               <span style={{ color: tokens.nodata }}> · {stats.switchesNoData} N/D</span>
             )}
-          </span>
+          </button>
 
           <span className={statusDividerClass} />
 
-          <span>
-            Anéis{' '}
+          <button
+            type="button"
+            className={statusCounterBtnClass(false)}
+            onClick={() => onClickOpenRingsCounter?.()}
+            title={
+              stats.ringsOpen > 0
+                ? 'Ir para o próximo anel aberto'
+                : 'Todos os anéis redundantes estão fechados'
+            }
+          >
+            <span>Anéis</span>
             <strong
               style={{
                 color: stats.ringsOpen > 0 ? tokens.critical : tokens.textPrimary,
@@ -635,21 +921,44 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
                 ? `${stats.ringsOpen}/${stats.ringsTotal} aberto(s)`
                 : `${stats.ringsTotal} OK`}
             </strong>
-          </span>
+          </button>
 
           <span className={statusDividerClass} />
 
-          <span>
-            Borda{' '}
+          <button
+            ref={edgeSummaryBtnRef}
+            type="button"
+            data-vale-popover-trigger="header-edge-devices"
+            className={statusCounterBtnClass(isEdgeDevicesSummaryOpen)}
+            onClick={() => {
+              if (edgeSummaryBtnRef.current) {
+                onToggleEdgeDevicesSummary?.(edgeSummaryBtnRef.current.getBoundingClientRect());
+              }
+            }}
+            title="Abrir resumo global de dispositivos de borda da sala"
+          >
+            <span>Borda</span>
             <strong style={{ color: tokens.textPrimary }}>
               {stats.edgeDevicesOk}/{stats.edgeDevicesTotal}
             </strong>
-          </span>
+          </button>
 
           {stats.l1Errors > 0 && (
             <>
               <span className={statusDividerClass} />
-              <span style={{ color: tokens.warning, fontWeight: 700 }}>Erros L1: {stats.l1Errors}</span>
+              <button
+                type="button"
+                className={statusCounterBtnClass(visualLayer === 'l1', tokens.warning)}
+                onClick={() => onClickL1Counter?.()}
+                title={
+                  visualLayer === 'l1'
+                    ? 'Voltar para camada Operação'
+                    : 'Alternar para camada Saúde L1'
+                }
+                style={{ fontWeight: 700 }}
+              >
+                Erros L1: {stats.l1Errors}
+              </button>
             </>
           )}
         </div>

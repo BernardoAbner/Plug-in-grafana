@@ -43,7 +43,7 @@ import {
   saveStoredSalaTrail,
   updateSalaBreadcrumbTrail,
 } from '../utils/breadcrumb';
-import { matchTopologySearch } from '../utils/searchMatcher';
+import { searchTopologyDetailed } from '../utils/searchMatcher';
 import { canIsolateNodePath, extractUpstreamPathSubgraph } from '../utils/pathExtractor';
 import { NODE_HEIGHT, NODE_WIDTH, SwitchFlowNode, SwitchNode } from './SwitchNode';
 import { RingGroupFlowNode, RingGroupNode } from './RingGroupNode';
@@ -127,6 +127,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const [isolatedPathTargetId, setIsolatedPathTargetId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [initialEdgeDeviceFilter, setInitialEdgeDeviceFilter] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [salaTrail, setSalaTrail] = useState<string[]>(() => loadStoredSalaTrail());
 
@@ -262,12 +263,13 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     return computeFocusSet(focusedNodeId, parsed.nodes, parsed.edges);
   }, [focusedNodeId, parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, graphAnalysis]);
 
-  // Busca 100% reativa e leve: retorna null imediatamente ao apagar texto,
+  // Busca 100% reativa e leve (Ctrl+K entrando na Borda): retorna null imediatamente ao apagar texto,
   // sem jamais recalcular layout, roteamento de arestas ou fitView durante a digitação.
-  const searchMatchNodeIds = useMemo(
-    () => matchTopologySearch(searchQuery, parsed.nodes, parsed.edgeDevices),
+  const searchDetailed = useMemo(
+    () => searchTopologyDetailed(searchQuery, parsed.nodes, parsed.edgeDevices),
     [searchQuery, parsed.nodes, parsed.edgeDevices]
   );
+  const searchMatchNodeIds = searchDetailed?.nodeIds ?? null;
 
   const focusedNode = useMemo(
     () => (focusedNodeId ? parsed.nodes.find((n) => n.node_id === focusedNodeId) ?? null : null),
@@ -534,6 +536,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   }, []);
 
   const handleNodeEdgeDevicesClick = useCallback((nodeId: string) => {
+    setInitialEdgeDeviceFilter('');
     setFocusedNodeId(nodeId);
   }, []);
 
@@ -829,6 +832,72 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     [togglePin]
   );
 
+  const handleToggleEdgeDevicesSummary = useCallback(
+    (rect: DOMRect) => {
+      togglePin('header-edge-devices', rect);
+    },
+    [togglePin]
+  );
+
+  const handleClickOpenRingsCounter = useCallback(() => {
+    const openRings = rings.filter((r) => r.isOpenRing);
+    if (openRings.length === 0) {
+      return;
+    }
+    const currIdx = activeRing ? openRings.findIndex((r) => r.ringId === activeRing) : -1;
+    const nextRing = openRings[(currIdx + 1) % openRings.length];
+    handleSelectRing(nextRing.ringId);
+  }, [rings, activeRing, handleSelectRing]);
+
+  const handleClickL1Counter = useCallback(() => {
+    setVisualLayer((prev) => (prev === 'l1' ? 'operation' : 'l1'));
+  }, []);
+
+  const handleSelectSearchNode = useCallback(
+    (nodeId: string) => {
+      closePopover();
+      setIsolatedPathTargetId(null);
+      setActiveRing(null);
+      setSearchQuery('');
+      setFocusedNodeId(nodeId);
+      window.setTimeout(() => focusNodesByIds([nodeId]), 50);
+    },
+    [closePopover, focusNodesByIds]
+  );
+
+  const handleSelectSearchEdgeDevice = useCallback(
+    (parentNodeId: string, deviceName: string) => {
+      setIsolatedPathTargetId(null);
+      setActiveRing(null);
+      setSearchQuery('');
+      setFocusedNodeId(parentNodeId);
+      setInitialEdgeDeviceFilter(deviceName);
+      window.setTimeout(() => {
+        focusNodesByIds([parentNodeId]);
+        window.setTimeout(() => {
+          const trigger = document.querySelector<HTMLElement>(
+            `[data-vale-popover-trigger="node-devices:${parentNodeId}"]`
+          );
+          const rect =
+            trigger?.getBoundingClientRect() ??
+            ({
+              x: window.innerWidth / 2 - 40,
+              y: window.innerHeight / 2 - 20,
+              left: window.innerWidth / 2 - 40,
+              top: window.innerHeight / 2 - 20,
+              right: window.innerWidth / 2 + 40,
+              bottom: window.innerHeight / 2 + 20,
+              width: 80,
+              height: 40,
+              toJSON: () => ({}),
+            } as DOMRect);
+          togglePin(`node-devices:${parentNodeId}`, rect);
+        }, 480);
+      }, 50);
+    },
+    [focusNodesByIds, togglePin]
+  );
+
   const handleSelectIncident = useCallback(
     (inc: TopologyIncident) => {
       closePopover();
@@ -1033,14 +1102,22 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         activeRing={activeRing}
         focusedNodeLabel={focusedNodeLabel}
         searchQuery={searchQuery}
+        searchResults={searchDetailed}
         isFullscreen={isFullscreen}
         isIncidentsOpen={activePopover?.id === 'header-alerts'}
+        isEdgeDevicesSummaryOpen={activePopover?.id === 'header-edge-devices'}
         onSelectLayer={setVisualLayer}
         onSelectRing={handleSelectRing}
         onClearFocus={() => setFocusedNodeId(null)}
         onToggleIncidents={handleToggleIncidents}
+        onToggleEdgeDevicesSummary={handleToggleEdgeDevicesSummary}
+        onClickSwitchesCounter={handleToggleIncidents}
+        onClickOpenRingsCounter={handleClickOpenRingsCounter}
+        onClickL1Counter={handleClickL1Counter}
         onSearchChange={handleSearchChange}
         onSearchSubmit={handleSearchSubmit}
+        onSelectSearchNode={handleSelectSearchNode}
+        onSelectSearchEdgeDevice={handleSelectSearchEdgeDevice}
         onToggleTheme={handleToggleTheme}
         onToggleFullscreen={handleToggleFullscreen}
         onBreadcrumbClick={handleBreadcrumbClick}
@@ -1356,6 +1433,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         onIsolatePath={handleIsolatePath}
         canIsolateNode={canIsolateNode}
         onDrillToSala={handleDrillToSala}
+        initialEdgeDeviceFilter={initialEdgeDeviceFilter}
       />
 
       <div ref={canvasWrapRef} className={canvasWrapClass}>
