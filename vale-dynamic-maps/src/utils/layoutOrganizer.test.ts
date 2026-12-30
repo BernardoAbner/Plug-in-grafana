@@ -1,13 +1,28 @@
+import { NODE_HEIGHT, NODE_WIDTH } from '../components/SwitchNode';
 import { TopologyEdge, TopologyNode } from '../types';
-import { computeOrthogonalEdgeSlots, organizeHierarchyPositions } from './layoutOrganizer';
+import {
+  computeOrthogonalEdgeSlots,
+  computeStructuredTopologyLayout,
+  organizeHierarchyPositions,
+  RF_LINK_GAP_X,
+  RING_COL_GAP,
+  RING_ROW_GAP,
+} from './layoutOrganizer';
 
-function makeNode(id: string, role: string, x: number, y: number, locked = false): TopologyNode {
+function makeNode(
+  id: string,
+  role: string,
+  x: number,
+  y: number,
+  locked = false,
+  ringId?: string
+): TopologyNode {
   return {
     node_id: id,
     hostname: id,
     label: id,
     ip: '10.0.0.1',
-    ring_id: role === 'core' ? 'CORE' : role === 'distribution' ? 'DIST' : 'ANEL-01',
+    ring_id: ringId ?? (role === 'core' ? 'CORE' : role === 'distribution' ? 'DIST' : 'ANEL-01'),
     role,
     x,
     y,
@@ -19,17 +34,17 @@ function makeNode(id: string, role: string, x: number, y: number, locked = false
   };
 }
 
-function makeEdge(id: string, src: string, dst: string): TopologyEdge {
+function makeEdge(id: string, src: string, dst: string, isRf = false): TopologyEdge {
   return {
     edge_id: id,
     source_id: src,
     target_id: dst,
-    source_port: 'Gi1/1',
-    target_port: 'Gi1/2',
-    ring_id: 'ANEL-01',
+    source_port: isRf ? 'RF1' : 'Gi1/0/1',
+    target_port: isRf ? 'RF1' : 'Gi1/0/2',
+    ring_id: isRf ? 'RF-LINK' : 'ANEL-01',
     speed_mbps: 1000,
-    media_type: 'FO_Multimodo_1Gb',
-    is_rf: false,
+    media_type: isRf ? 'RF' : 'FO_Multimodo_1Gb',
+    is_rf: isRf,
     is_blocked: false,
     review_status: 'confirmed',
   };
@@ -52,6 +67,70 @@ describe('layoutOrganizer', () => {
     const lockedNodes = nodes.map((n) => (n.node_id === 'CORE-1' ? { ...n, coord_locked: true } : n));
     const organizedLocked = organizeHierarchyPositions(lockedNodes, true);
     expect(organizedLocked.find((n) => n.node_id === 'CORE-1')!.x).toBe(200);
+  });
+
+  it('structures 2-column rings with calibrated horizontal/vertical gaps and respects coord_locked', () => {
+    const nodes = [
+      makeNode('CORE-1', 'core', 900, 80, true),
+      makeNode('DIST-1', 'distribution', 200, 320),
+      makeNode('A01-SW01', 'access', 100, 580, false, 'ANEL-01'),
+      makeNode('A01-SW02', 'access', 100, 620, false, 'ANEL-01'),
+      makeNode('A01-SW03', 'access', 150, 580, false, 'ANEL-01'),
+      makeNode('A01-SW04', 'access', 150, 620, false, 'ANEL-01'),
+    ];
+    const edges = [
+      makeEdge('E0', 'CORE-1', 'DIST-1'),
+      makeEdge('E1', 'DIST-1', 'A01-SW01'),
+      makeEdge('E2', 'A01-SW01', 'A01-SW02'),
+      makeEdge('E3', 'A01-SW02', 'A01-SW04'),
+      makeEdge('E4', 'A01-SW04', 'A01-SW03'),
+      makeEdge('E5', 'A01-SW03', 'DIST-1'),
+    ];
+
+    const laidOut = computeStructuredTopologyLayout(nodes, edges, {
+      cardWidth: NODE_WIDTH,
+      cardHeight: NODE_HEIGHT,
+    });
+    const byId = new Map(laidOut.map((n) => [n.node_id, n]));
+
+    // Locked CORE-1 preserves exact (x, y)
+    expect(byId.get('CORE-1')!.x).toBe(900);
+    expect(byId.get('CORE-1')!.y).toBe(80);
+
+    // Column gap inside ring adapts >= RING_COL_GAP so wide port badges (Gi1/0/1 <-> Gi1/0/2) fit cleanly
+    const sw1 = byId.get('A01-SW01')!;
+    const sw3 = byId.get('A01-SW03')!;
+    expect(Math.abs(sw3.x - sw1.x) - NODE_WIDTH).toBeGreaterThanOrEqual(RING_COL_GAP);
+
+    // Row gap inside ring equals RING_ROW_GAP
+    const sw2 = byId.get('A01-SW02')!;
+    expect(sw2.y - (sw1.y + NODE_HEIGHT)).toBe(RING_ROW_GAP);
+  });
+
+  it('aligns RF bridge pairs horizontally on identical Y with >= 220px gap', () => {
+    const nodes = [
+      makeNode('CORE-1', 'core', 500, 80),
+      makeNode('RAD-BASE', 'radio', 300, 220, false, 'RF-LINK'),
+      makeNode('RAD-REM', 'radio', 600, 290, false, 'RF-LINK'),
+      makeNode('DIST-1', 'distribution', 500, 450),
+    ];
+    const edges = [
+      makeEdge('E1', 'CORE-1', 'RAD-BASE', false),
+      makeEdge('E2', 'RAD-BASE', 'RAD-REM', true),
+      makeEdge('E3', 'RAD-REM', 'DIST-1', false),
+    ];
+
+    const laidOut = computeStructuredTopologyLayout(nodes, edges, {
+      cardWidth: NODE_WIDTH,
+      cardHeight: NODE_HEIGHT,
+    });
+    const byId = new Map(laidOut.map((n) => [n.node_id, n]));
+    const base = byId.get('RAD-BASE')!;
+    const rem = byId.get('RAD-REM')!;
+
+    expect(base.y).toBe(rem.y);
+    expect(rem.x - (base.x + NODE_WIDTH)).toBe(RF_LINK_GAP_X);
+    expect(rem.x - (base.x + NODE_WIDTH)).toBeGreaterThanOrEqual(220);
   });
 
   it('keeps port badges strictly on each edge line while avoiding collisions via parametric labelT', () => {

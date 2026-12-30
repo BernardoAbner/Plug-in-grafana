@@ -1,139 +1,156 @@
 import React, { memo } from 'react';
-import { Handle, Node, NodeProps, Position, useStore } from '@xyflow/react';
+import { Handle, Node, NodeProps, Position } from '@xyflow/react';
 import { css } from '@emotion/css';
 import { OperationalStatus, SwitchTelemetry, TopologyNode, VisualLayer } from '../types';
 import { TopologyThemeTokens } from '../theme/tokens';
+import { usePopoverActions } from './PopoverContext';
+import {
+  AccessSwitchIcon,
+  AlertTriangleIcon,
+  ArrowDownRightIcon,
+  CoreSwitchIcon,
+  DistSwitchIcon,
+  ExternalLinkIcon,
+  HelpCircleIcon,
+  LockIcon,
+  PlugIcon,
+  RadioTowerIcon,
+  RootCauseIcon,
+  XCircleIcon,
+} from './icons/TopologyIcons';
+
+/**
+ * Dimensões estritamente fixas calibradas no teto de legibilidade panorâmica
+ * sem sacrificar a organização estrutural nem induzir zoom-out excessivo (nunca inflam em alerta).
+ */
+export const NODE_WIDTH = 264;
+export const NODE_HEIGHT = 162;
 
 export interface SwitchNodeData extends Record<string, unknown> {
   topologyNode: TopologyNode;
   telemetry?: SwitchTelemetry;
   edgeDeviceCount: number;
   edgeDeviceDownCount: number;
+  incidentCount: number;
   repAltPorts: string[];
   tokens: TopologyThemeTokens;
   visualLayer: VisualLayer;
-  maxCardWidth: number;
-  maxCardHeight: number;
   isProbableCause: boolean;
   impactedCount: number;
   isImpacted: boolean;
   hasL1Issue: boolean;
   isFocused: boolean;
+  isIsolatedTarget?: boolean;
+  isolatedRole?: 'target' | 'upstream' | 'downstream';
   isDimmed: boolean;
   onDrillToSala?: (targetSala: string) => void;
+  onClickIncidentBadge?: (nodeId: string, rect: DOMRect) => void;
+  onClickEdgeDevicesBadge?: (nodeId: string, rect: DOMRect) => void;
 }
 
 export type SwitchFlowNode = Node<SwitchNodeData, 'switchNode'>;
 
-const zoomSelector = (s: { transform: [number, number, number] }) => s.transform[2];
-
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
-function getRoleTag(role: string): string {
+function renderEquipmentIcon(role: string, color: string): React.ReactNode {
   switch (role) {
     case 'core':
-      return 'CORE';
+      return <CoreSwitchIcon size={40} color={color} />;
     case 'distribution':
-      return 'DIST';
+      return <DistSwitchIcon size={38} color={color} />;
     case 'radio':
-      return 'RF';
+      return <RadioTowerIcon size={38} color={color} />;
     default:
-      return 'SW';
+      return <AccessSwitchIcon size={38} color={color} />;
   }
 }
 
 const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, selected }) => {
-  const zoom = useStore(zoomSelector);
   const {
     topologyNode,
     telemetry,
     edgeDeviceCount,
     edgeDeviceDownCount,
+    incidentCount,
     repAltPorts,
     tokens,
     visualLayer,
-    maxCardWidth,
-    maxCardHeight,
     isProbableCause,
-    impactedCount,
     isImpacted,
     hasL1Issue,
     isFocused,
+    isIsolatedTarget,
+    isolatedRole,
     isDimmed,
     onDrillToSala,
+    onClickIncidentBadge,
+    onClickEdgeDevicesBadge,
   } = data;
 
+  const { openPreview, scheduleClosePreview, togglePin } = usePopoverActions();
+
   const status: OperationalStatus = telemetry?.status ?? 'nodata';
-  const isAlarming = status === 'down' || status === 'warning' || (visualLayer === 'l1' && hasL1Issue);
-  const isPending = topologyNode.review_status === 'pending';
+  const isL1Alert = visualLayer === 'l1' && hasL1Issue;
+  const isCritical = isProbableCause || status === 'down';
+  const isWarning = !isCritical && (status === 'warning' || isL1Alert || isImpacted);
+  const isAlarming = isCritical || isWarning;
+  const isNoData = status === 'nodata';
+  const isRepAlt = repAltPorts.length > 0;
 
-  // No modo Operação (ISA-101), cards saudáveis ficam em cinza técnico neutro; cores fortes só para incidentes!
-  const neutralHealthyColor = tokens.mode === 'dark' ? '#64748b' : '#94a3b8';
-  const statusAccentColor =
-    status === 'down'
-      ? tokens.critical
-      : status === 'warning'
-      ? tokens.warning
-      : status === 'nodata'
-      ? tokens.nodata
-      : visualLayer === 'operation'
-      ? neutralHealthyColor
-      : tokens.ok;
+  const effectiveIncidentCount = incidentCount > 0 ? incidentCount : isAlarming ? 1 : 0;
 
-  const boost = zoom < 0.85 ? clamp(0.85 / Math.max(zoom, 0.34), 1, 1.9) : 1;
-  const isDetailedZoom = zoom >= 0.85;
-  const l1Muted = visualLayer === 'l1' && !hasL1Issue && !isFocused && !isAlarming;
-
-  // ALARM BREAK-THROUGH: o destaque/Modo Foco NUNCA apaga ou borra alarmes ativos!
+  // Alarm Break-Through: o Modo Foco nunca borra nem apaga alarmes ativos
   const effectiveDimmed = isDimmed && !isAlarming;
-  const cardOpacity = effectiveDimmed ? 0.16 : isDimmed && isAlarming ? 0.9 : l1Muted ? 0.32 : 1;
-  const cardFilter = effectiveDimmed ? 'blur(1.2px)' : 'none';
+  const l1Muted = visualLayer === 'l1' && !hasL1Issue && !isFocused && !isAlarming;
+  const cardOpacity = effectiveDimmed ? 0.16 : isDimmed && isAlarming ? 0.92 : l1Muted ? 0.34 : 1;
 
-  const cardWidth = Math.round(clamp(192 * Math.min(boost, 1.42), 192, maxCardWidth));
-  const labelFontSize = +(13.5 * Math.min(boost, 1.68)).toFixed(1);
-  const ipFontSize = +(11.5 * Math.min(boost, 1.58)).toFixed(1);
-  const badgeFontSize = +(10 * Math.min(boost, 1.38)).toFixed(1);
-  const padY = Math.round(clamp(8 * Math.min(boost, 1.32), 8, 12));
-  const padX = Math.round(clamp(11 * Math.min(boost, 1.32), 11, 15));
+  // Regra de cor: fundo SEMPRE neutro; destaque exclusivamente na borda (+ micro-halo no Light) e ícones SVG
+  let borderStyle = `1.5px solid ${tokens.nodeBorder}`;
+  let iconColor = tokens.nodeIcon;
+  let alertHaloShadow = '';
 
-  const effectiveBorderColor = isFocused
-    ? tokens.accent
-    : isProbableCause || status === 'down'
-    ? tokens.critical
-    : status === 'warning' || (visualLayer === 'l1' && hasL1Issue)
-    ? tokens.warning
-    : status === 'nodata'
-    ? tokens.nodata
-    : isPending
-    ? tokens.surfaceBorderStrong
-    : tokens.surfaceBorderStrong;
-
-  const useDashedBorder = status === 'nodata' || (isPending && !isAlarming && !isFocused);
+  if (isCritical) {
+    borderStyle = `2px solid ${tokens.criticalBorder}`;
+    iconColor = tokens.critical;
+    if (tokens.criticalHalo !== 'none') {
+      alertHaloShadow = `${tokens.criticalHalo}, `;
+    }
+  } else if (isWarning) {
+    borderStyle = `2px solid ${tokens.warningBorder}`;
+    iconColor = tokens.warning;
+    if (tokens.warningHalo !== 'none') {
+      alertHaloShadow = `${tokens.warningHalo}, `;
+    }
+  } else if (isNoData) {
+    borderStyle = `1.5px dashed ${tokens.nodata}`;
+    iconColor = tokens.nodata;
+  } else if (isRepAlt) {
+    borderStyle = `2px dashed ${tokens.blockedBorder}`;
+    iconColor = tokens.blocked;
+  } else if (topologyNode.role === 'core' || topologyNode.role === 'distribution') {
+    iconColor = tokens.nodeIconCore;
+  }
 
   const cardClass = css`
-    width: ${cardWidth}px;
-    min-height: ${Math.min(maxCardHeight, Math.round(62 * Math.min(boost, 1.32)))}px;
+    width: ${NODE_WIDTH}px;
+    height: ${NODE_HEIGHT}px;
+    box-sizing: border-box;
+    overflow: hidden;
     border-radius: 10px;
-    padding: ${padY}px ${padX}px ${padY}px ${padX + 2}px;
-    background: ${isProbableCause || status === 'down'
-      ? `color-mix(in srgb, ${tokens.critical} 14%, ${tokens.surfaceElevated})`
-      : status === 'warning' || (visualLayer === 'l1' && hasL1Issue)
-      ? `color-mix(in srgb, ${tokens.warning} 13%, ${tokens.surfaceElevated})`
-      : tokens.surfaceElevated};
-    border: ${useDashedBorder ? '1.5px dashed' : '1.5px solid'} ${effectiveBorderColor};
-    border-left: 4.5px solid ${statusAccentColor};
-    box-shadow: ${isFocused || selected
-      ? `0 0 0 2.5px color-mix(in srgb, ${tokens.accent} 44%, transparent), ${tokens.shadow}`
-      : isProbableCause
-      ? `0 0 0 2px color-mix(in srgb, ${tokens.critical} 44%, transparent), ${tokens.shadow}`
-      : tokens.shadow};
+    padding: 10px 12px 8px;
+    background: ${tokens.surfaceElevated};
+    border: ${borderStyle};
+    box-shadow: ${isIsolatedTarget
+      ? `0 0 0 3px color-mix(in srgb, ${tokens.valeAccent} 42%, transparent), ${alertHaloShadow}${tokens.nodeShadow}`
+      : isFocused || selected
+      ? `0 0 0 2px color-mix(in srgb, ${tokens.valeAccent} 48%, transparent), ${tokens.nodeShadow}`
+      : `${alertHaloShadow}${tokens.nodeShadow}`};
     color: ${tokens.textPrimary};
     font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
     opacity: ${cardOpacity};
-    filter: ${cardFilter};
-    transition: opacity 200ms ease, filter 200ms ease, border-color 150ms ease, box-shadow 150ms ease;
+    filter: ${effectiveDimmed ? 'blur(1.2px)' : 'none'};
+    transition: opacity 180ms ease, filter 180ms ease, border-color 150ms ease, box-shadow 150ms ease;
     cursor: pointer;
     user-select: none;
     position: relative;
@@ -143,138 +160,144 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     }
   `;
 
-  const topBandsWrapClass = css`
+  // Bloco superior em 2 linhas dedicadas:
+  //  Linha 1: Ícone técnico no canto esquerdo + Hostname extragrande (29px)
+  //  Linha 2: IP ocupando 100% da largura interna (240px) em 23px bold monoespaçado (zero competição com o ícone!)
+  const upperBandClass = css`
     display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-    margin-bottom: 5px;
-  `;
-
-  const ribbonClass = (bgColor: string, dashed = false) => css`
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1.5px 6.5px;
-    border-radius: 5px;
-    font-size: ${badgeFontSize}px;
-    font-weight: 800;
-    letter-spacing: 0.03em;
-    background: color-mix(in srgb, ${bgColor} 18%, transparent);
-    border: 1px ${dashed ? 'dashed' : 'solid'} color-mix(in srgb, ${bgColor} 58%, transparent);
-    color: ${bgColor};
-  `;
-
-  const topRowClass = css`
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+    flex-direction: column;
+    justify-content: flex-start;
     gap: 6px;
+    flex: 1;
+    min-height: 0;
+    width: 100%;
   `;
 
-  const labelClass = css`
-    font-size: ${labelFontSize}px;
+  const topTitleRowClass = css`
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    min-width: 0;
+  `;
+
+  const hostnameClass = css`
+    font-size: 29px;
     font-weight: 800;
-    line-height: 1.15;
-    letter-spacing: 0.01em;
-    color: ${tokens.textPrimary};
+    line-height: 1.08;
+    letter-spacing: -0.03em;
+    color: ${tokens.nodeHostname};
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    flex: 1;
+    min-width: 0;
   `;
 
-  const roleBadgeClass = css`
-    font-size: ${badgeFontSize}px;
+  const ipClass = css`
+    font-size: 23px;
     font-weight: 700;
-    padding: 1.5px 6px;
-    border-radius: 4px;
-    letter-spacing: 0.04em;
-    flex-shrink: 0;
-    background: ${isAlarming
-      ? `color-mix(in srgb, ${statusAccentColor} 16%, transparent)`
-      : tokens.chipBg};
-    border: 1px solid
-      ${isAlarming
-        ? `color-mix(in srgb, ${statusAccentColor} 45%, transparent)`
-        : tokens.surfaceBorderStrong};
-    color: ${isAlarming ? statusAccentColor : tokens.textSecondary};
-  `;
-
-  const ipRowClass = css`
-    margin-top: 5px;
-    font-size: ${ipFontSize}px;
-    font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.12;
+    letter-spacing: -0.025em;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-variant-numeric: tabular-nums;
-    color: ${tokens.mode === 'dark' ? '#dce4f0' : '#1e293b'};
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
+    color: ${tokens.nodeIp};
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    width: 100%;
   `;
 
-  const metricsRowClass = css`
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 6px;
-    padding-top: 5px;
-    border-top: 1px solid ${tokens.surfaceBorder};
-    font-size: 10.5px;
-    color: ${tokens.textSecondary};
-  `;
-
-  const footerRowClass = css`
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    margin-top: 6px;
-  `;
-
-  const edgeBadgeColor =
-    edgeDeviceDownCount > 0
-      ? tokens.critical
-      : visualLayer === 'operation'
-      ? tokens.textSecondary
-      : edgeDeviceCount > 0
-      ? tokens.ok
-      : tokens.nodata;
-
-  const edgeBadgeClass = css`
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: ${badgeFontSize}px;
-    font-weight: 700;
-    padding: 1.5px 7px;
-    border-radius: 999px;
+  // Barra inferior fixa (50px) com alvos clicáveis amplos e legíveis em visão panorâmica
+  const lowerBandClass = css`
+    height: 50px;
     flex-shrink: 0;
-    background: ${edgeDeviceDownCount > 0
-      ? `color-mix(in srgb, ${tokens.critical} 16%, transparent)`
-      : tokens.chipBg};
-    border: 1px solid
-      ${edgeDeviceDownCount > 0
-        ? `color-mix(in srgb, ${tokens.critical} 48%, transparent)`
-        : tokens.surfaceBorderStrong};
-    color: ${edgeBadgeColor};
+    width: 100%;
+    padding-top: 7px;
+    border-top: 1px solid ${tokens.surfaceBorder};
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
   `;
 
-  const drillBtnClass = css`
+  const leftBadgesClass = css`
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    font-size: ${badgeFontSize}px;
-    font-weight: 700;
-    padding: 2px 8px;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+  `;
+
+  const contextPillClass = (color: string, borderColor?: string) => css`
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 10px;
     border-radius: 6px;
-    border: 1px solid color-mix(in srgb, ${tokens.accent} 52%, transparent);
-    background: color-mix(in srgb, ${tokens.accent} 16%, transparent);
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    color: ${color};
+    background: transparent;
+    border: 1.5px solid ${borderColor ?? tokens.nodeBorder};
+    white-space: nowrap;
+    line-height: 1;
+  `;
+
+  const drillPillBtnClass = css`
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 34px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 15px;
+    font-weight: 800;
     color: ${tokens.accent};
+    background: transparent;
+    border: 1.5px solid color-mix(in srgb, ${tokens.accent} 75%, transparent);
     cursor: pointer;
+    white-space: nowrap;
+    line-height: 1;
+    transition: background 120ms ease, border-color 120ms ease;
 
     &:hover {
-      background: color-mix(in srgb, ${tokens.accent} 26%, transparent);
+      background: color-mix(in srgb, ${tokens.accent} 14%, transparent);
+      border-color: ${tokens.accent};
+    }
+  `;
+
+  const rightActionsClass = css`
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  `;
+
+  const clickableActionBtnClass = (accentColor: string, isAlertStyle: boolean) => css`
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-height: 36px;
+    padding: 3px 11px;
+    border-radius: 6px;
+    font-size: 20px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    color: ${isAlertStyle ? accentColor : tokens.textPrimary};
+    background: ${tokens.nodeActionPillBg};
+    border: 1.5px solid ${isAlertStyle ? accentColor : tokens.nodeActionPillBorder};
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+
+    &:hover {
+      background: color-mix(in srgb, ${accentColor} 16%, transparent);
+      border-color: ${accentColor};
+      color: ${isAlertStyle ? accentColor : tokens.textPrimary};
     }
   `;
 
@@ -285,10 +308,84 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     pointerEvents: 'none',
   };
 
-  const hasTopBadges = isProbableCause || isImpacted || status === 'nodata' || repAltPorts.length > 0;
+  let leftContextBadge: React.ReactNode = null;
+  if (isProbableCause) {
+    leftContextBadge = (
+      <span className={contextPillClass(tokens.critical, tokens.critical)}>
+        <RootCauseIcon size={16} />
+        RAIZ
+      </span>
+    );
+  } else if (isImpacted) {
+    leftContextBadge = (
+      <span className={contextPillClass(tokens.warning, tokens.warning)}>
+        <ArrowDownRightIcon size={16} />
+        IMP
+      </span>
+    );
+  } else if (isNoData) {
+    leftContextBadge = (
+      <span className={contextPillClass(tokens.nodata, tokens.nodata)}>
+        <HelpCircleIcon size={16} />
+        N/D
+      </span>
+    );
+  } else if (isRepAlt) {
+    leftContextBadge = (
+      <span className={contextPillClass(tokens.blocked, tokens.blocked)}>
+        <LockIcon size={16} />
+        REP
+      </span>
+    );
+  } else if (topologyNode.drill_target_sala && onDrillToSala) {
+    leftContextBadge = (
+      <button
+        type="button"
+        className={drillPillBtnClass}
+        onClick={(e) => {
+          e.stopPropagation();
+          onDrillToSala(topologyNode.drill_target_sala);
+        }}
+        title={`Abrir topologia ${topologyNode.drill_target_sala.toUpperCase()}`}
+      >
+        <span>{topologyNode.drill_target_sala.toUpperCase()}</span>
+        <ExternalLinkIcon size={16} />
+      </button>
+    );
+  } else if (isolatedRole === 'target') {
+    leftContextBadge = (
+      <span className={contextPillClass(tokens.valeAccent, tokens.valeAccent)}>ALVO</span>
+    );
+  } else if (isolatedRole === 'downstream') {
+    leftContextBadge = <span className={contextPillClass(tokens.textMuted)}>DEP</span>;
+  } else if (topologyNode.role === 'core') {
+    leftContextBadge = <span className={contextPillClass(tokens.textSecondary)}>CORE</span>;
+  } else if (topologyNode.role === 'distribution') {
+    leftContextBadge = <span className={contextPillClass(tokens.textSecondary)}>DIST</span>;
+  } else if (topologyNode.role === 'radio') {
+    leftContextBadge = <span className={contextPillClass(tokens.textSecondary)}>RF</span>;
+  }
+
+  const incidentAccent = isCritical ? tokens.critical : tokens.warning;
+  const edgeAccent = edgeDeviceDownCount > 0 ? tokens.critical : tokens.accent;
+  const nodePopoverId = `node:${topologyNode.node_id}`;
+  const incidentsPopoverId = `node-incidents:${topologyNode.node_id}`;
+  const devicesPopoverId = `node-devices:${topologyNode.node_id}`;
 
   return (
-    <div className={cardClass} title={`${topologyNode.hostname} (${topologyNode.ip || 'sem IP'})`}>
+    <div
+      className={cardClass}
+      data-vale-popover-trigger={nodePopoverId}
+      onMouseEnter={(e) => {
+        openPreview(nodePopoverId, e.currentTarget.getBoundingClientRect());
+      }}
+      onMouseLeave={() => {
+        scheduleClosePreview(nodePopoverId);
+      }}
+      onClick={(e) => {
+        togglePin(nodePopoverId, e.currentTarget.getBoundingClientRect());
+      }}
+    >
       <Handle type="target" id="top-t" position={Position.Top} style={invisibleHandle} />
       <Handle type="source" id="top-s" position={Position.Top} style={invisibleHandle} />
       <Handle type="target" id="bottom-t" position={Position.Bottom} style={invisibleHandle} />
@@ -298,67 +395,89 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
       <Handle type="target" id="right-t" position={Position.Right} style={invisibleHandle} />
       <Handle type="source" id="right-s" position={Position.Right} style={invisibleHandle} />
 
-      {hasTopBadges && (
-        <div className={topBandsWrapClass}>
-          {isProbableCause && (
-            <span className={ribbonClass(tokens.critical)}>
-              🎯 CAUSA PROVÁVEL{impactedCount > 0 ? ` (+${impactedCount})` : ''}
-            </span>
-          )}
-          {!isProbableCause && isImpacted && (
-            <span className={ribbonClass(tokens.warning)}>↳ Inacessível</span>
-          )}
-          {status === 'nodata' && <span className={ribbonClass(tokens.nodata, true)}>SEM DADOS</span>}
-          {repAltPorts.length > 0 && (
+      <div className={upperBandClass}>
+        <div className={topTitleRowClass}>
+          {tokens.mode === 'light' ? (
             <span
-              className={ribbonClass(tokens.blocked, true)}
-              title={`Porta alternativa de redundância REP bloqueada logicamente: ${repAltPorts.join(', ')}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 44,
+                height: 44,
+                borderRadius: 7,
+                background: '#F1F5F9',
+                border: '1px solid #E2E8F0',
+                flexShrink: 0,
+              }}
             >
-              🔒 REP ALT ({repAltPorts.join(',')})
+              {renderEquipmentIcon(topologyNode.role, iconColor)}
             </span>
+          ) : (
+            renderEquipmentIcon(topologyNode.role, iconColor)
+          )}
+          <div className={hostnameClass}>{topologyNode.label || topologyNode.hostname}</div>
+        </div>
+        <div className={ipClass}>{topologyNode.ip || '—'}</div>
+      </div>
+
+      <div className={lowerBandClass}>
+        <div className={leftBadgesClass}>{leftContextBadge}</div>
+
+        <div className={rightActionsClass}>
+          {effectiveIncidentCount > 0 && (
+            <button
+              type="button"
+              className={clickableActionBtnClass(incidentAccent, true)}
+              data-vale-popover-trigger={incidentsPopoverId}
+              onMouseEnter={(e) => {
+                e.stopPropagation();
+                scheduleClosePreview(nodePopoverId);
+                openPreview(incidentsPopoverId, e.currentTarget.getBoundingClientRect());
+              }}
+              onMouseLeave={() => {
+                scheduleClosePreview(incidentsPopoverId);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                togglePin(incidentsPopoverId, rect);
+                onClickIncidentBadge?.(topologyNode.node_id, rect);
+              }}
+              aria-label={`Ver ${effectiveIncidentCount} incidente(s)`}
+            >
+              {isCritical ? <XCircleIcon size={20} /> : <AlertTriangleIcon size={20} />}
+              <span>{effectiveIncidentCount}</span>
+            </button>
+          )}
+
+          {edgeDeviceCount > 0 && (
+            <button
+              type="button"
+              className={clickableActionBtnClass(edgeAccent, edgeDeviceDownCount > 0)}
+              data-vale-popover-trigger={devicesPopoverId}
+              onMouseEnter={(e) => {
+                e.stopPropagation();
+                scheduleClosePreview(nodePopoverId);
+                openPreview(devicesPopoverId, e.currentTarget.getBoundingClientRect());
+              }}
+              onMouseLeave={() => {
+                scheduleClosePreview(devicesPopoverId);
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                togglePin(devicesPopoverId, rect);
+                onClickEdgeDevicesBadge?.(topologyNode.node_id, rect);
+              }}
+              aria-label={`Ver ${edgeDeviceCount} dispositivos de borda`}
+            >
+              <PlugIcon size={20} />
+              <span>{edgeDeviceCount}</span>
+            </button>
           )}
         </div>
-      )}
-
-      <div className={topRowClass}>
-        <span className={labelClass}>{topologyNode.label || topologyNode.hostname}</span>
-        <span className={roleBadgeClass}>{getRoleTag(topologyNode.role)}</span>
       </div>
-
-      <div className={ipRowClass}>
-        <span>{topologyNode.ip || '—'}</span>
-        {edgeDeviceCount > 0 && (
-          <span className={edgeBadgeClass}>
-            🔌 {edgeDeviceCount}
-            {edgeDeviceDownCount > 0 ? ` (${edgeDeviceDownCount}!)` : ''}
-          </span>
-        )}
-      </div>
-
-      {isDetailedZoom && telemetry && status !== 'nodata' && (
-        <div className={metricsRowClass}>
-          <span>CPU: {telemetry.cpuUtil !== undefined ? `${telemetry.cpuUtil.toFixed(0)}%` : '-'}</span>
-          <span>Temp: {telemetry.temperature !== undefined ? `${telemetry.temperature.toFixed(0)}°C` : '-'}</span>
-          {telemetry.icmpSec !== undefined && <span>RTT: {(telemetry.icmpSec * 1000).toFixed(1)}ms</span>}
-        </div>
-      )}
-
-      {topologyNode.drill_target_sala && onDrillToSala && (
-        <div className={footerRowClass}>
-          <span />
-          <button
-            type="button"
-            className={drillBtnClass}
-            onClick={(e) => {
-              e.stopPropagation();
-              onDrillToSala(topologyNode.drill_target_sala);
-            }}
-            title={`Abrir topologia ${topologyNode.drill_target_sala.toUpperCase()}`}
-          >
-            Abrir {topologyNode.drill_target_sala.toUpperCase()} ↗
-          </button>
-        </div>
-      )}
     </div>
   );
 };

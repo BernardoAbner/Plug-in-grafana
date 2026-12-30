@@ -1,25 +1,770 @@
 import { TopologyEdge, TopologyNode } from '../types';
+import { boxesOverlap, BoxRect, estimateEdgeBadgeSize } from './edgeLabelLayout';
+import {
+  assignLeftEdgeTracks,
+  ChannelInterval,
+  computeRequiredCorridorHeight,
+  isRadioEquipment,
+} from './trackRouter';
+
+/**
+ * Constantes geométricas calibradas no teto de legibilidade panorâmica (nós 264x162 + badges 18.5px):
+ *  - RING_COL_GAP = 208px (com expansão adaptativa automática se houver nomes longos de interface)
+ *  - RING_ROW_GAP = 94px garante 30px livres acima e abaixo dos badges de 34px nas colunas
+ *  - RING_PAD_X = 22px e RING_GAP_X = 48px reduzem ar morto horizontal preservando o zoom panorâmico
+ *  - RF_LINK_GAP_X = 280px garante feixe horizontal de rádio amplo e legível (>= 220px).
+ */
+export const RING_COL_GAP = 208;
+export const RING_ROW_GAP = 94;
+export const RING_GAP_X = 48;
+export const RING_PAD_X = 22;
+export const RING_PAD_TOP = 44;
+export const RING_PAD_BOTTOM = 28;
+export const DIST_MIN_GAP_X = 236;
+export const RF_LINK_GAP_X = 340;
+export const RF_ROW_GAP = 84;
+export const RING_LATERAL_SKIP_EXTRA = 165;
+
+const DEFAULT_CARD_W = 264;
+const DEFAULT_CARD_H = 162;
+const LABEL_BOX_W = 104;
+const LABEL_BOX_H = 24;
+const CANDIDATE_TS = [0.5, 0.36, 0.64, 0.28, 0.72, 0.43, 0.57, 0.22, 0.78];
 
 export interface EdgeRoutingSlot {
   sourceOffsetX: number;
   targetOffsetX: number;
   laneIndex: number;
   laneCount: number;
-  /**
-   * Parâmetro t ∈ [0.22, 0.78] ao longo da PRÓPRIA linha (P(t) = S + t*(T - S)).
-   * Mantém o badge SEMPRE cravado em cima do seu próprio enlace, evitando colisão
-   * com badges vizinhos sem nunca "flutuar" fora da linha.
-   */
   labelT: number;
 }
 
-const DEFAULT_CARD_W = 220;
-const DEFAULT_CARD_H = 78;
-const LABEL_BOX_W = 104;
-const LABEL_BOX_H = 24;
+export interface StructuredLayoutOptions {
+  cardWidth?: number;
+  cardHeight?: number;
+  autoLayout?: boolean;
+}
 
-// Candidatos de t ao longo da própria linha (priorizando o centro 0.50)
-const CANDIDATE_TS = [0.5, 0.36, 0.64, 0.28, 0.72, 0.43, 0.57, 0.22, 0.78];
+function naturalCmp(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+interface RingSlot {
+  node: TopologyNode;
+  col: number;
+  row: number;
+}
+
+interface RingPlan {
+  ringId: string;
+  nodes: TopologyNode[];
+  slots: RingSlot[];
+  numCols: number;
+  numRows: number;
+  colGap: number;
+  leftSkipExtra: number;
+  rightSkipExtra: number;
+  avgDistIdx: number;
+  switchWidth: number;
+  switchMinX: number;
+  switchMaxX: number;
+  centerX: number;
+}
+
+/**
+ * Ordena os switches internos de um anel/grupo em 1 ou 2 colunas seguindo a cadeia real
+ * de conexões L2 (uplink esquerdo -> desce col 0 -> atravessa base -> sobe col 1 -> uplink direito).
+ */
+function buildRingColumnSlots(
+  ringNodes: TopologyNode[],
+  allEdges: TopologyEdge[],
+  upstreamRankByNodeId: Map<string, number>
+): { slots: RingSlot[]; numCols: number; numRows: number } {
+  const n = ringNodes.length;
+  if (n === 0) {
+    return { slots: [], numCols: 0, numRows: 0 };
+  }
+  if (n === 1) {
+    return { slots: [{ node: ringNodes[0], col: 0, row: 0 }], numCols: 1, numRows: 1 };
+  }
+
+  const memberSet = new Set(ringNodes.map((nd) => nd.node_id));
+  const nodeById = new Map(ringNodes.map((nd) => [nd.node_id, nd]));
+  const internalAdj = new Map<string, string[]>();
+  const uplinkScores = new Map<string, number[]>();
+
+  for (const nd of ringNodes) {
+    internalAdj.set(nd.node_id, []);
+  }
+
+  for (const edge of allEdges) {
+    const sIn = memberSet.has(edge.source_id);
+    const tIn = memberSet.has(edge.target_id);
+    if (sIn && tIn && edge.source_id !== edge.target_id) {
+      internalAdj.get(edge.source_id)!.push(edge.target_id);
+      internalAdj.get(edge.target_id)!.push(edge.source_id);
+    } else if (sIn && !tIn) {
+      const list = uplinkScores.get(edge.source_id) ?? [];
+      list.push(upstreamRankByNodeId.get(edge.target_id) ?? 0);
+      uplinkScores.set(edge.source_id, list);
+    } else if (!sIn && tIn) {
+      const list = uplinkScores.get(edge.target_id) ?? [];
+      list.push(upstreamRankByNodeId.get(edge.source_id) ?? 0);
+      uplinkScores.set(edge.target_id, list);
+    }
+  }
+
+  const avgUplinkRank = (id: string): number => {
+    const sc = uplinkScores.get(id);
+    if (!sc || sc.length === 0) {
+      return Number.POSITIVE_INFINITY;
+    }
+    return sc.reduce((acc, v) => acc + v, 0) / sc.length;
+  };
+
+  if (n === 2) {
+    const sorted2 = [...ringNodes].sort((a, b) => {
+      const ra = avgUplinkRank(a.node_id);
+      const rb = avgUplinkRank(b.node_id);
+      if (Number.isFinite(ra) && Number.isFinite(rb) && Math.abs(ra - rb) > 0.01) {
+        return ra - rb;
+      }
+      return a.x - b.x || a.y - b.y || naturalCmp(a.node_id, b.node_id);
+    });
+    return {
+      slots: [
+        { node: sorted2[0], col: 0, row: 0 },
+        { node: sorted2[1], col: 1, row: 0 },
+      ],
+      numCols: 2,
+      numRows: 1,
+    };
+  }
+
+  const uplinkIds = ringNodes
+    .filter((nd) => uplinkScores.has(nd.node_id))
+    .sort((a, b) => {
+      const ra = avgUplinkRank(a.node_id);
+      const rb = avgUplinkRank(b.node_id);
+      if (Math.abs(ra - rb) > 0.01) {
+        return ra - rb;
+      }
+      return a.x - b.x || a.y - b.y || naturalCmp(a.node_id, b.node_id);
+    })
+    .map((nd) => nd.node_id);
+
+  const fallbackOrder = [...ringNodes].sort(
+    (a, b) => a.x - b.x || a.y - b.y || naturalCmp(a.node_id, b.node_id)
+  );
+  const startId = uplinkIds[0] ?? fallbackOrder[0].node_id;
+  const uplinkSet = new Set(uplinkIds);
+
+  const ordered: TopologyNode[] = [];
+  const visited = new Set<string>();
+
+  const walkFrom = (seedId: string) => {
+    let curr: string | undefined = seedId;
+    while (curr && !visited.has(curr)) {
+      visited.add(curr);
+      ordered.push(nodeById.get(curr)!);
+      const unvisitedNeighbors: string[] = (internalAdj.get(curr) ?? []).filter((nb) => !visited.has(nb));
+      if (unvisitedNeighbors.length === 0) {
+        break;
+      }
+      // Prioriza vizinhos internos (não-uplink) para que o segundo uplink fique naturalmente no fim da cadeia (topo da col 1)
+      unvisitedNeighbors.sort((a, b) => {
+        const aIsUp = uplinkSet.has(a) ? 1 : 0;
+        const bIsUp = uplinkSet.has(b) ? 1 : 0;
+        if (aIsUp !== bIsUp) {
+          return aIsUp - bIsUp;
+        }
+        const na = nodeById.get(a)!;
+        const nb = nodeById.get(b)!;
+        return na.x - nb.x || na.y - nb.y || naturalCmp(a, b);
+      });
+      curr = unvisitedNeighbors[0];
+    }
+  };
+
+  walkFrom(startId);
+
+  // Anexa quaisquer nós restantes desconectados mantendo uplinks remanescentes no final (topo da col 1)
+  const remainingNonUplinks = fallbackOrder.filter(
+    (nd) => !visited.has(nd.node_id) && !uplinkSet.has(nd.node_id)
+  );
+  for (const rem of remainingNonUplinks) {
+    if (!visited.has(rem.node_id)) {
+      walkFrom(rem.node_id);
+    }
+  }
+  const remainingUplinks = fallbackOrder.filter((nd) => !visited.has(nd.node_id));
+  for (const rem of remainingUplinks) {
+    if (!visited.has(rem.node_id)) {
+      walkFrom(rem.node_id);
+    }
+  }
+
+  const leftCount = Math.ceil(ordered.length / 2);
+  const rightCount = ordered.length - leftCount;
+  const slots: RingSlot[] = [];
+
+  for (let i = 0; i < leftCount; i++) {
+    slots.push({ node: ordered[i], col: 0, row: i });
+  }
+  for (let j = 0; j < rightCount; j++) {
+    // Sobe pela coluna direita para fechar o U na base e deixar o último nó (uplink 2) em row = 0!
+    const node = ordered[leftCount + j];
+    const row = rightCount - 1 - j;
+    slots.push({ node, col: 1, row });
+  }
+
+  return {
+    slots,
+    numCols: rightCount > 0 ? 2 : 1,
+    numRows: Math.max(leftCount, rightCount),
+  };
+}
+
+/**
+ * Resolve posições 1D ordenadas garantindo passo mínimo `minStep` entre itens consecutivos
+ * e preservando posições fixas (`lockedValue !== null`).
+ */
+function resolve1DOrderedPositions(
+  desired: number[],
+  locked: Array<number | null>,
+  minStep: number
+): number[] {
+  const m = desired.length;
+  if (m === 0) {
+    return [];
+  }
+  const pos = desired.map((d, i) => (locked[i] !== null ? locked[i]! : d));
+
+  // Passagens iterativas frente/trás para impor pos[i+1] - pos[i] >= minStep
+  for (let iter = 0; iter < 12; iter++) {
+    for (let i = 1; i < m; i++) {
+      if (pos[i] < pos[i - 1] + minStep) {
+        if (locked[i] !== null && locked[i - 1] === null) {
+          pos[i - 1] = pos[i] - minStep;
+        } else if (locked[i] === null && locked[i - 1] !== null) {
+          pos[i] = pos[i - 1] + minStep;
+        } else if (locked[i] === null && locked[i - 1] === null) {
+          const mid = (pos[i - 1] + pos[i]) / 2;
+          pos[i - 1] = mid - minStep / 2;
+          pos[i] = mid + minStep / 2;
+        }
+      }
+    }
+    for (let i = m - 2; i >= 0; i--) {
+      if (pos[i + 1] < pos[i] + minStep) {
+        if (locked[i] === null && locked[i + 1] !== null) {
+          pos[i] = pos[i + 1] - minStep;
+        } else if (locked[i] !== null && locked[i + 1] === null) {
+          pos[i + 1] = pos[i] + minStep;
+        } else if (locked[i] === null && locked[i + 1] === null) {
+          const mid = (pos[i] + pos[i + 1]) / 2;
+          pos[i] = mid - minStep / 2;
+          pos[i + 1] = mid + minStep / 2;
+        }
+      }
+    }
+  }
+
+  return pos.map((v) => Math.round(v));
+}
+
+/**
+ * Motor Completo de Layout Multi-Camadas Estruturado (Plug-and-Play para 30-50 mapas):
+ *  - Camada 0: CORE centralizado
+ *  - Camada 1 (automática se existir): Subcamada dedicada de Ponte RF (pares Base <-> Remoto alinhados em Y)
+ *  - Camada 2: DISTRIBUIÇÃO alinhada sobre os anéis alimentados com espaçamento mínimo garantido
+ *  - Camada 3: ANÉIS DE ACESSO em U de 2 colunas com RING_COL_GAP=200, RING_ROW_GAP=88 e RING_GAP_X=64
+ *  - Corredores verticais entre camadas dimensionados dinamicamente pelo número real de trilhos ortogonais!
+ *  - Respeito estrito a `coord_locked: true`.
+ */
+export function computeStructuredTopologyLayout(
+  nodes: TopologyNode[],
+  edges: TopologyEdge[],
+  options?: StructuredLayoutOptions
+): TopologyNode[] {
+  const cardWidth = options?.cardWidth ?? DEFAULT_CARD_W;
+  const cardHeight = options?.cardHeight ?? DEFAULT_CARD_H;
+  const autoLayout = options?.autoLayout ?? true;
+
+  if (!autoLayout || nodes.length === 0) {
+    return nodes;
+  }
+
+  const radioNodes: TopologyNode[] = [];
+  const coreNodes: TopologyNode[] = [];
+  const distNodes: TopologyNode[] = [];
+  const accessByRing = new Map<string, TopologyNode[]>();
+
+  for (const node of nodes) {
+    const upperRing = (node.ring_id || '').trim().toUpperCase();
+    if (isRadioEquipment(node, edges)) {
+      radioNodes.push(node);
+    } else if (node.role === 'core' || upperRing === 'CORE') {
+      coreNodes.push(node);
+    } else if (node.role === 'distribution' || upperRing === 'DIST') {
+      distNodes.push(node);
+    } else {
+      const rid = (node.ring_id || 'ACESSO').trim();
+      const list = accessByRing.get(rid) ?? [];
+      list.push(node);
+      accessByRing.set(rid, list);
+    }
+  }
+
+  const radioSet = new Set(radioNodes.map((n) => n.node_id));
+  const coreSet = new Set(coreNodes.map((n) => n.node_id));
+  const distSet = new Set(distNodes.map((n) => n.node_id));
+  const accessSet = new Set(
+    Array.from(accessByRing.values()).flatMap((list) => list.map((n) => n.node_id))
+  );
+
+  // Ordenação preliminar de CORE e DIST
+  coreNodes.sort((a, b) => a.x - b.x || naturalCmp(a.hostname || a.node_id, b.hostname || b.node_id));
+  distNodes.sort((a, b) => a.x - b.x || naturalCmp(a.hostname || a.node_id, b.hostname || b.node_id));
+
+  const upstreamRankByNodeId = new Map<string, number>();
+  coreNodes.forEach((n, idx) => upstreamRankByNodeId.set(n.node_id, idx));
+  distNodes.forEach((n, idx) => upstreamRankByNodeId.set(n.node_id, idx));
+
+  // 1) Constrói planos internos de cada anel de acesso
+  const ringPlans: RingPlan[] = [];
+  for (const [ringId, rNodes] of accessByRing.entries()) {
+    const memberSet = new Set(rNodes.map((n) => n.node_id));
+    const connectedDistIndices: number[] = [];
+    for (const e of edges) {
+      if (memberSet.has(e.source_id) && distSet.has(e.target_id)) {
+        connectedDistIndices.push(upstreamRankByNodeId.get(e.target_id) ?? 0);
+      } else if (memberSet.has(e.target_id) && distSet.has(e.source_id)) {
+        connectedDistIndices.push(upstreamRankByNodeId.get(e.source_id) ?? 0);
+      }
+    }
+    const avgDistIdx =
+      connectedDistIndices.length > 0
+        ? connectedDistIndices.reduce((acc, v) => acc + v, 0) / connectedDistIndices.length
+        : Number.POSITIVE_INFINITY;
+
+    const { slots, numCols, numRows } = buildRingColumnSlots(rNodes, edges, upstreamRankByNodeId);
+
+    // Expansão adaptativa apenas para anéis que possuam enlace horizontal interno com string de porta extralonga
+    // + detecção de salto vertical na mesma coluna (same_col_skip) para reservar folga lateral limpa antes do anel vizinho
+    const slotByNodeId = new Map(slots.map((s) => [s.node.node_id, s]));
+    let maxInternalHorizBadgeW = 0;
+    let hasLeftColSkip = false;
+    let hasRightColSkip = false;
+    for (const e of edges) {
+      const sA = slotByNodeId.get(e.source_id);
+      const sB = slotByNodeId.get(e.target_id);
+      if (sA && sB) {
+        if (sA.col !== sB.col && sA.row === sB.row) {
+          const label = `${e.source_port || '?'} ↔ ${e.target_port || '?'}${e.is_blocked ? ' · REP' : ''}`;
+          const est = estimateEdgeBadgeSize(label, e.is_blocked);
+          maxInternalHorizBadgeW = Math.max(maxInternalHorizBadgeW, est.width);
+        } else if (sA.col === sB.col && Math.abs(sA.row - sB.row) >= 2) {
+          if (sA.col === 0) {
+            hasLeftColSkip = true;
+          } else {
+            hasRightColSkip = true;
+          }
+        }
+      }
+    }
+    const colGap = Math.max(RING_COL_GAP, maxInternalHorizBadgeW + 24);
+    const switchWidth = numCols <= 1 ? cardWidth : 2 * cardWidth + colGap;
+
+    ringPlans.push({
+      ringId,
+      nodes: rNodes,
+      slots,
+      numCols,
+      numRows,
+      colGap,
+      leftSkipExtra: hasLeftColSkip ? RING_LATERAL_SKIP_EXTRA : 0,
+      rightSkipExtra: hasRightColSkip ? RING_LATERAL_SKIP_EXTRA : 0,
+      avgDistIdx,
+      switchWidth,
+      switchMinX: 0,
+      switchMaxX: 0,
+      centerX: 0,
+    });
+  }
+
+  // Ordena anéis da esquerda para a direita alinhados aos DISTs alimentadores + ordem natural
+  ringPlans.sort((a, b) => {
+    if (
+      Number.isFinite(a.avgDistIdx) &&
+      Number.isFinite(b.avgDistIdx) &&
+      Math.abs(a.avgDistIdx - b.avgDistIdx) > 0.01
+    ) {
+      return a.avgDistIdx - b.avgDistIdx;
+    }
+    return naturalCmp(a.ringId, b.ringId);
+  });
+
+  // Posiciona anéis lado a lado no eixo X com RING_GAP_X livre entre molduras
+  // e folga extra quando há enlace lateral de salto (ex.: fechamento lateral de ANEL-01)
+  let cursorX = 120 + RING_PAD_X;
+  for (let i = 0; i < ringPlans.length; i++) {
+    const plan = ringPlans[i];
+    if (plan.leftSkipExtra > 0) {
+      cursorX += plan.leftSkipExtra;
+    }
+    plan.switchMinX = cursorX;
+    plan.switchMaxX = cursorX + plan.switchWidth;
+    plan.centerX = cursorX + plan.switchWidth / 2;
+    cursorX = plan.switchMaxX + RING_PAD_X * 2 + RING_GAP_X + plan.rightSkipExtra;
+  }
+
+  const finalX = new Map<string, number>();
+  const finalY = new Map<string, number>();
+
+  for (const plan of ringPlans) {
+    for (const slot of plan.slots) {
+      if (slot.node.coord_locked) {
+        finalX.set(slot.node.node_id, slot.node.x);
+      } else {
+        finalX.set(slot.node.node_id, Math.round(plan.switchMinX + slot.col * (cardWidth + plan.colGap)));
+      }
+    }
+  }
+
+  // Centro horizontal global do canvas
+  const distStepMin = cardWidth + DIST_MIN_GAP_X;
+  let canvasCenterX = 900;
+  if (ringPlans.length > 0) {
+    const firstMin = ringPlans[0].switchMinX;
+    const lastMax = ringPlans[ringPlans.length - 1].switchMaxX;
+    canvasCenterX = (firstMin + lastMax) / 2;
+  } else if (distNodes.length > 0) {
+    canvasCenterX = 120 + ((distNodes.length - 1) * distStepMin + cardWidth) / 2;
+  } else if (radioNodes.length > 0) {
+    canvasCenterX = 760;
+  }
+
+  // 2) Posicionamento horizontal da camada DIST (alinhada aos anéis que alimenta + espaçamento mínimo)
+  if (distNodes.length > 0) {
+    const rawDesiredCenter: Array<number | null> = distNodes.map((dn) => {
+      const fedCenters: number[] = [];
+      for (const plan of ringPlans) {
+        const mSet = new Set(plan.nodes.map((n) => n.node_id));
+        const feeds = edges.some(
+          (e) =>
+            (e.source_id === dn.node_id && mSet.has(e.target_id)) ||
+            (e.target_id === dn.node_id && mSet.has(e.source_id))
+        );
+        if (feeds) {
+          fedCenters.push(plan.centerX);
+        }
+      }
+      if (fedCenters.length === 0) {
+        return null;
+      }
+      return fedCenters.reduce((a, b) => a + b, 0) / fedCenters.length;
+    });
+
+    // Interpola/extrapola DISTs sem anéis diretos (ex.: DIST-04 ou portal DIST-06)
+    const filledDesiredX: number[] = new Array(distNodes.length).fill(0);
+    const knownIndices = rawDesiredCenter
+      .map((v, idx) => (v !== null ? idx : -1))
+      .filter((idx) => idx >= 0);
+
+    if (knownIndices.length === 0) {
+      const totalW = (distNodes.length - 1) * distStepMin;
+      const start = canvasCenterX - totalW / 2 - cardWidth / 2;
+      distNodes.forEach((_, idx) => {
+        filledDesiredX[idx] = start + idx * distStepMin;
+      });
+    } else {
+      for (let i = 0; i < distNodes.length; i++) {
+        if (rawDesiredCenter[i] !== null) {
+          filledDesiredX[i] = rawDesiredCenter[i]! - cardWidth / 2;
+          continue;
+        }
+        const prevKnown = [...knownIndices].reverse().find((k) => k < i);
+        const nextKnown = knownIndices.find((k) => k > i);
+        if (prevKnown !== undefined && nextKnown !== undefined) {
+          const frac = (i - prevKnown) / (nextKnown - prevKnown);
+          const xPrev = rawDesiredCenter[prevKnown]! - cardWidth / 2;
+          const xNext = rawDesiredCenter[nextKnown]! - cardWidth / 2;
+          filledDesiredX[i] = xPrev + (xNext - xPrev) * frac;
+        } else if (prevKnown !== undefined) {
+          filledDesiredX[i] =
+            rawDesiredCenter[prevKnown]! - cardWidth / 2 + (i - prevKnown) * (distStepMin + 30);
+        } else if (nextKnown !== undefined) {
+          filledDesiredX[i] =
+            rawDesiredCenter[nextKnown]! - cardWidth / 2 - (nextKnown - i) * (distStepMin + 30);
+        }
+      }
+    }
+
+    const lockedDistX = distNodes.map((dn) => (dn.coord_locked ? dn.x : null));
+    const solvedDistX = resolve1DOrderedPositions(filledDesiredX, lockedDistX, distStepMin);
+    distNodes.forEach((dn, idx) => {
+      finalX.set(dn.node_id, solvedDistX[idx]);
+    });
+
+    if (ringPlans.length === 0) {
+      const dMin = Math.min(...solvedDistX);
+      const dMax = Math.max(...solvedDistX) + cardWidth;
+      canvasCenterX = (dMin + dMax) / 2;
+    }
+  }
+
+  // 3) Pareamento automático da Subcamada de Ponte RF (Rádio Base <-> Rádio Remoto)
+  interface RfBridgeRow {
+    base: TopologyNode;
+    remote?: TopologyNode;
+  }
+  const rfRows: RfBridgeRow[] = [];
+  if (radioNodes.length > 0) {
+    const radioById = new Map(radioNodes.map((n) => [n.node_id, n]));
+    const pairedIds = new Set<string>();
+
+    const touchesSet = (nodeId: string, targetSet: Set<string>): boolean =>
+      edges.some(
+        (e) =>
+          (e.source_id === nodeId && targetSet.has(e.target_id)) ||
+          (e.target_id === nodeId && targetSet.has(e.source_id))
+      );
+
+    for (const e of edges) {
+      const isRfLink = e.is_rf || e.media_type === 'RF';
+      if (!isRfLink) {
+        continue;
+      }
+      const rA = radioById.get(e.source_id);
+      const rB = radioById.get(e.target_id);
+      if (!rA || !rB || pairedIds.has(rA.node_id) || pairedIds.has(rB.node_id)) {
+        continue;
+      }
+
+      const aScore = (touchesSet(rA.node_id, coreSet) ? -2 : 0) + (touchesSet(rA.node_id, distSet) ? 2 : 0);
+      const bScore = (touchesSet(rB.node_id, coreSet) ? -2 : 0) + (touchesSet(rB.node_id, distSet) ? 2 : 0);
+
+      let base = rA;
+      let remote = rB;
+      if (bScore < aScore || (bScore === aScore && (rB.x < rA.x || (rB.x === rA.x && naturalCmp(rB.node_id, rA.node_id) < 0)))) {
+        base = rB;
+        remote = rA;
+      }
+
+      pairedIds.add(base.node_id);
+      pairedIds.add(remote.node_id);
+      rfRows.push({ base, remote });
+    }
+
+    const leftovers = radioNodes
+      .filter((r) => !pairedIds.has(r.node_id))
+      .sort((a, b) => a.y - b.y || a.x - b.x || naturalCmp(a.node_id, b.node_id));
+    for (const r of leftovers) {
+      rfRows.push({ base: r });
+    }
+
+    rfRows.sort(
+      (a, b) =>
+        a.base.y - b.base.y || naturalCmp(a.base.hostname || a.base.node_id, b.base.hostname || b.base.node_id)
+    );
+
+    const baseX = Math.round(canvasCenterX - RF_LINK_GAP_X / 2 - cardWidth);
+    const remoteX = Math.round(canvasCenterX + RF_LINK_GAP_X / 2);
+
+    for (const row of rfRows) {
+      finalX.set(row.base.node_id, row.base.coord_locked ? row.base.x : baseX);
+      if (row.remote) {
+        finalX.set(row.remote.node_id, row.remote.coord_locked ? row.remote.x : remoteX);
+      }
+    }
+  }
+
+  // 4) Posicionamento horizontal do CORE (centralizado sobre o mapa)
+  if (coreNodes.length > 0) {
+    const coreSpan = (coreNodes.length - 1) * distStepMin;
+    const startX = canvasCenterX - coreSpan / 2 - cardWidth / 2;
+    const desiredCoreX = coreNodes.map((_, idx) => startX + idx * distStepMin);
+    const lockedCoreX = coreNodes.map((cn) => (cn.coord_locked ? cn.x : null));
+    const solvedCoreX = resolve1DOrderedPositions(desiredCoreX, lockedCoreX, distStepMin);
+    coreNodes.forEach((cn, idx) => {
+      finalX.set(cn.node_id, solvedCoreX[idx]);
+    });
+  }
+
+  // Helper para criar intervalos de canal a partir das posições X definitivas
+  const buildIntervalsBetween = (upperSet: Set<string>, lowerSet: Set<string>): ChannelInterval[] => {
+    const intervals: ChannelInterval[] = [];
+    for (const e of edges) {
+      const sUp = upperSet.has(e.source_id) && lowerSet.has(e.target_id);
+      const tUp = upperSet.has(e.target_id) && lowerSet.has(e.source_id);
+      if (!sUp && !tUp) {
+        continue;
+      }
+      const upId = sUp ? e.source_id : e.target_id;
+      const loId = sUp ? e.target_id : e.source_id;
+      const sx = (finalX.get(upId) ?? 0) + cardWidth / 2;
+      const tx = (finalX.get(loId) ?? 0) + cardWidth / 2;
+      if (Math.abs(sx - tx) <= 6) {
+        continue;
+      }
+      intervals.push({
+        id: e.edge_id,
+        sx,
+        tx,
+        minX: Math.min(sx, tx),
+        maxX: Math.max(sx, tx),
+      });
+    }
+    return intervals;
+  };
+
+  // 5) Posicionamento vertical dinâmico (Y) dimensionando corredores pelo número real de trilhos
+  let cursorY = 80;
+
+  if (coreNodes.length > 0) {
+    let maxCoreBottom = 0;
+    for (const cn of coreNodes) {
+      const y = cn.coord_locked ? cn.y : cursorY;
+      finalY.set(cn.node_id, y);
+      maxCoreBottom = Math.max(maxCoreBottom, y + cardHeight);
+    }
+    cursorY = maxCoreBottom;
+  }
+
+  if (rfRows.length > 0) {
+    if (coreNodes.length > 0) {
+      const coreToRfCount = edges.filter(
+        (e) =>
+          (coreSet.has(e.source_id) && radioSet.has(e.target_id)) ||
+          (coreSet.has(e.target_id) && radioSet.has(e.source_id))
+      ).length;
+      const crossFromCore = edges.filter(
+        (e) =>
+          (coreSet.has(e.source_id) && (distSet.has(e.target_id) || accessSet.has(e.target_id))) ||
+          (coreSet.has(e.target_id) && (distSet.has(e.source_id) || accessSet.has(e.source_id)))
+      ).length;
+      const corridorH = computeRequiredCorridorHeight(Math.max(1, coreToRfCount + crossFromCore)) + 36;
+      cursorY += corridorH;
+    }
+
+    let maxRfBottom = cursorY;
+    rfRows.forEach((row, idx) => {
+      const rowY = cursorY + idx * (cardHeight + RF_ROW_GAP);
+      const by = row.base.coord_locked ? row.base.y : rowY;
+      finalY.set(row.base.node_id, by);
+      maxRfBottom = Math.max(maxRfBottom, by + cardHeight);
+      if (row.remote) {
+        const ry = row.remote.coord_locked ? row.remote.y : rowY;
+        finalY.set(row.remote.node_id, ry);
+        maxRfBottom = Math.max(maxRfBottom, ry + cardHeight);
+      }
+    });
+    cursorY = maxRfBottom;
+  }
+
+  if (distNodes.length > 0) {
+    if (rfRows.length > 0) {
+      const rfToDistCount = edges.filter(
+        (e) =>
+          (radioSet.has(e.source_id) && distSet.has(e.target_id)) ||
+          (radioSet.has(e.target_id) && distSet.has(e.source_id))
+      ).length;
+      const crossIntoDist = edges.filter(
+        (e) =>
+          (coreSet.has(e.source_id) && distSet.has(e.target_id)) ||
+          (coreSet.has(e.target_id) && distSet.has(e.source_id))
+      ).length;
+      const corridorH = computeRequiredCorridorHeight(Math.max(1, rfToDistCount + crossIntoDist)) + 68;
+      cursorY += corridorH;
+    } else if (coreNodes.length > 0) {
+      const intervals = buildIntervalsBetween(coreSet, distSet);
+      const { numTracks } = assignLeftEdgeTracks(intervals);
+      const crossCoreToRings = edges.filter(
+        (e) =>
+          (coreSet.has(e.source_id) && accessSet.has(e.target_id)) ||
+          (coreSet.has(e.target_id) && accessSet.has(e.source_id))
+      ).length;
+      const corridorH = computeRequiredCorridorHeight(Math.max(1, numTracks + crossCoreToRings)) + 38;
+      cursorY += corridorH;
+    }
+
+    let maxDistBottom = cursorY;
+    for (const dn of distNodes) {
+      const y = dn.coord_locked ? dn.y : cursorY;
+      finalY.set(dn.node_id, y);
+      maxDistBottom = Math.max(maxDistBottom, y + cardHeight);
+    }
+    cursorY = maxDistBottom;
+  }
+
+  if (ringPlans.length > 0) {
+    if (distNodes.length > 0 || rfRows.length > 0 || coreNodes.length > 0) {
+      const upperAll = new Set<string>([...coreSet, ...radioSet, ...distSet]);
+      const intervals = buildIntervalsBetween(upperAll, accessSet);
+      const { numTracks } = assignLeftEdgeTracks(intervals);
+      const corridorH = computeRequiredCorridorHeight(Math.max(1, numTracks)) + 40;
+      cursorY += corridorH;
+    }
+
+    for (const plan of ringPlans) {
+      for (const slot of plan.slots) {
+        const y = slot.node.coord_locked ? slot.node.y : cursorY + slot.row * (cardHeight + RING_ROW_GAP);
+        finalY.set(slot.node.node_id, Math.round(y));
+      }
+    }
+  }
+
+  // 6) Salvaguarda anti-colisão contra nós `coord_locked: true`
+  const placedRects: Array<{ id: string; box: BoxRect; locked: boolean }> = [];
+  for (const n of nodes) {
+    if (n.coord_locked) {
+      placedRects.push({
+        id: n.node_id,
+        box: { x: n.x, y: n.y, width: cardWidth, height: cardHeight },
+        locked: true,
+      });
+    }
+  }
+
+  for (const n of nodes) {
+    if (n.coord_locked) {
+      continue;
+    }
+    let nx = finalX.get(n.node_id) ?? n.x;
+    let ny = finalY.get(n.node_id) ?? n.y;
+    let candidateBox: BoxRect = { x: nx, y: ny, width: cardWidth, height: cardHeight };
+
+    if (placedRects.some((p) => boxesOverlap(candidateBox, p.box, 20))) {
+      search: for (let ring = 1; ring <= 12; ring++) {
+        for (const [dx, dy] of [
+          [ring * (cardWidth + 40), 0],
+          [-ring * (cardWidth + 40), 0],
+          [0, ring * (cardHeight + 40)],
+          [0, -ring * (cardHeight + 40)],
+        ]) {
+          const testBox = { x: nx + dx, y: ny + dy, width: cardWidth, height: cardHeight };
+          if (!placedRects.some((p) => boxesOverlap(testBox, p.box, 20))) {
+            nx += dx;
+            ny += dy;
+            candidateBox = testBox;
+            break search;
+          }
+        }
+      }
+    }
+
+    finalX.set(n.node_id, nx);
+    finalY.set(n.node_id, ny);
+    placedRects.push({ id: n.node_id, box: candidateBox, locked: false });
+  }
+
+  return nodes.map((n) => ({
+    ...n,
+    x: finalX.get(n.node_id) ?? n.x,
+    y: finalY.get(n.node_id) ?? n.y,
+  }));
+}
 
 /**
  * Centraliza automaticamente os switches CORE e DISTRIBUIÇÃO sobre a largura total
@@ -106,11 +851,6 @@ function overlapsNode(cx: number, cy: number, node: TopologyNode, cardW: number,
   );
 }
 
-/**
- * Calcula offsets de pinos, lanes ortogonais e o parâmetro `labelT` ao longo de cada linha
- * para que cada badge de porta (`Gi1/1 ↔ Gi1/2`) fique SEMPRE exatamente sobre o seu próprio cabo
- * sem colidir com badges vizinhos nem com cards de switches.
- */
 export function computeOrthogonalEdgeSlots(
   nodes: TopologyNode[],
   edges: TopologyEdge[],
@@ -202,10 +942,7 @@ export function computeOrthogonalEdgeSlots(
     }
   }
 
-  // Posicionamento paramétrico 1D ao longo da PRÓPRIA linha (P(t) = S + t*(T - S))
   const placedPoints: Array<{ x: number; y: number }> = [];
-
-  // Processa primeiro linhas mais curtas (têm menos margem para deslizar) e depois as mais longas
   const sortedEdges = [...edges].sort((a, b) => {
     const sa = nodeMap.get(a.source_id);
     const da = nodeMap.get(a.target_id);
@@ -236,7 +973,7 @@ export function computeOrthogonalEdgeSlots(
       const px = sx + (tx - sx) * t;
       const py = sy + (ty - sy) * t;
 
-      let penalty = Math.abs(t - 0.5) * 4; // Leve preferência pelo centro da linha
+      let penalty = Math.abs(t - 0.5) * 4;
       for (const other of placedPoints) {
         if (overlapsLabel(px, py, other.x, other.y)) {
           penalty += 1000;

@@ -380,9 +380,10 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
       dstPort?.operStatus === 2
     ) {
       status = 'down';
-    } else if (utilizationPct !== undefined && utilizationPct >= critPct) {
-      status = 'down';
-    } else if ((utilizationPct !== undefined && utilizationPct >= warnPct) || hasL1Error) {
+    } else if (
+      (utilizationPct !== undefined && (utilizationPct >= critPct || utilizationPct >= warnPct)) ||
+      hasL1Error
+    ) {
       status = 'warning';
     } else if (
       srcPort?.operStatus === 1 ||

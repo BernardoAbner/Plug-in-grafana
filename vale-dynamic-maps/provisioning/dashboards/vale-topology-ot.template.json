@@ -63,7 +63,7 @@
         "showMinimap": true,
         "showGrid": true,
         "defaultVisualLayer": "operation",
-        "edgeLineStyle": "straight",
+        "edgeLineStyle": "smoothstep",
         "simulationPreset": "incident_demo",
         "trafficWarnPct": 70,
         "trafficCritPct": 85,

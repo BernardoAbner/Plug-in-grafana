@@ -11,6 +11,9 @@ export interface RingViewResult {
   layoutMode: 'ring' | 'tree';
 }
 
+const CARD_HALF_W = 132;
+const CARD_HALF_H = 81;
+
 /**
  * Monta a visualização isolada de um grupo/anel selecionado:
  *  - Se for genuinamente um ANEL REDUNDANTE (2-edge-connected): posiciona em formato circular
@@ -26,7 +29,6 @@ export function buildCircularRingView(
   const nodeById = new Map(allNodes.map((n) => [n.node_id, n]));
   const { memberIds, aggregatorIds, subEdges } = extractRingSubgraph(ringId, allNodes, allEdges);
 
-  // Inclui eventual enlace direto entre 2 agregadores do mesmo grupo
   const relevantEdges = [...subEdges];
   if (aggregatorIds.size >= 2) {
     for (const edge of allEdges) {
@@ -100,9 +102,9 @@ export function buildCircularRingView(
       byLevel.set(lvl, list);
     }
 
-    const colStepX = 320;
-    const rowStepY = 230;
-    const centerX = 600;
+    const colStepX = 500;
+    const rowStepY = 300;
+    const centerX = 780;
     const positionedTreeNodes: TopologyNode[] = [];
 
     for (const [lvl, list] of Array.from(byLevel.entries()).sort((a, b) => a[0] - b[0])) {
@@ -112,7 +114,7 @@ export function buildCircularRingView(
       list.forEach((n, idx) => {
         positionedTreeNodes.push({
           ...n,
-          x: Math.round(startX + idx * colStepX - 105),
+          x: Math.round(startX + idx * colStepX - CARD_HALF_W),
           y: Math.round(120 + lvl * rowStepY),
         });
       });
@@ -128,7 +130,7 @@ export function buildCircularRingView(
     };
   }
 
-  // CASO 2: Anel Redundante Real -> Travessia em ciclo simples para dispor em CÍRCULO/ELIPSE
+  // CASO 2: Anel Redundante Real -> Travessia em ciclo simples para dispor em CÍRCULO/ELIPSE amplo
   const startNode =
     aggregators[0] ?? [...includedNodes].sort((a, b) => a.y - b.y || a.x - b.x)[0];
 
@@ -166,18 +168,18 @@ export function buildCircularRingView(
   }
 
   const count = Math.max(1, orderedIds.length);
-  const minPerimeter = count * 285;
-  const baseRadius = Math.max(230, Math.round(minPerimeter / (2 * Math.PI)));
-  const radiusX = Math.round(baseRadius * 1.28);
-  const radiusY = Math.round(baseRadius * 0.94);
-  const centerX = radiusX + 180;
-  const centerY = radiusY + 140;
+  const minPerimeter = count * 460;
+  const baseRadius = Math.max(360, Math.round(minPerimeter / (2 * Math.PI)));
+  const radiusX = Math.round(baseRadius * 1.34);
+  const radiusY = Math.round(baseRadius * 1.04);
+  const centerX = radiusX + 260;
+  const centerY = radiusY + 200;
 
   const positionedRingNodes: TopologyNode[] = orderedIds.map((id, idx) => {
     const orig = nodeById.get(id)!;
     const angle = -Math.PI / 2 + (idx / count) * 2 * Math.PI;
-    const x = Math.round(centerX + radiusX * Math.cos(angle) - 105);
-    const y = Math.round(centerY + radiusY * Math.sin(angle) - 38);
+    const x = Math.round(centerX + radiusX * Math.cos(angle) - CARD_HALF_W);
+    const y = Math.round(centerY + radiusY * Math.sin(angle) - CARD_HALF_H);
     return { ...orig, x, y };
   });
 

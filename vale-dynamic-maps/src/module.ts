@@ -43,8 +43,9 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
     })
     .addBooleanSwitch({
       path: 'showMinimap',
-      name: 'Exibir Minimapa',
-      defaultValue: true,
+      name: 'Iniciar com Minimapa aberto',
+      description: 'Por padrão inicia recolhido; o operador pode abrir/fechar pelo botão junto aos controles de zoom.',
+      defaultValue: false,
     })
     .addBooleanSwitch({
       path: 'showGrid',
@@ -66,11 +67,11 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
     .addRadio({
       path: 'edgeLineStyle',
       name: 'Estilo das linhas (enlaces)',
-      defaultValue: 'straight',
+      defaultValue: 'smoothstep',
       settings: {
         options: [
-          { value: 'straight', label: 'Reta (NOC/Zabbix — Padrão)' },
-          { value: 'smoothstep', label: 'Ortogonal (90°)' },
+          { value: 'smoothstep', label: 'Ortogonal por Trilhos (Padrão)' },
+          { value: 'straight', label: 'Reta' },
           { value: 'bezier', label: 'Curva (Redonda)' },
         ],
       },

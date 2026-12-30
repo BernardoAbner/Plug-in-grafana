@@ -2,6 +2,7 @@ import React, { memo } from 'react';
 import { Node, NodeProps, useStore } from '@xyflow/react';
 import { css } from '@emotion/css';
 import { TopologyThemeTokens } from '../theme/tokens';
+import { UnlockIcon } from './icons/TopologyIcons';
 
 const zoomSelector = (s: { transform: [number, number, number] }) => s.transform[2];
 
@@ -21,34 +22,24 @@ export type RingGroupFlowNode = Node<RingGroupNodeData, 'ringGroup'>;
 const RingGroupNodeComponent: React.FC<NodeProps<RingGroupFlowNode>> = ({ data }) => {
   const zoom = useStore(zoomSelector);
   const { ringId, nodeCount, width, height, isOpenRing, hasDownNode, isDimmed, tokens } = data;
-  const titleFontSize = zoom < 0.85 ? Math.min(20, Math.max(12, +(11.5 * (0.85 / Math.max(zoom, 0.4))).toFixed(1))) : 11.5;
-
-  const accentColor = hasDownNode
-    ? tokens.critical
-    : isOpenRing
-    ? tokens.warning
-    : tokens.mode === 'dark'
-    ? 'rgba(255, 255, 255, 0.24)'
-    : 'rgba(15, 23, 42, 0.22)';
+  const titleFontSize =
+    zoom < 0.85 ? Math.min(24, Math.max(15.5, +(15.5 * (0.85 / Math.max(zoom, 0.36))).toFixed(1))) : 15.5;
 
   const isAlarmingRing = hasDownNode || isOpenRing;
   const effectiveDimmed = isDimmed && !isAlarmingRing;
 
+  // Moldura cinza sólida claramente visível nos anéis saudáveis;
+  // alerta apenas na borda (+ micro-halo sutil no Light), sempre sem pintar o interior do bloco.
+  const borderColor = isAlarmingRing ? tokens.criticalBorder : tokens.ringBorder;
+  const titleTextColor = isAlarmingRing ? tokens.critical : tokens.ringTitle;
+
   const containerClass = css`
     width: ${width}px;
     height: ${height}px;
-    border-radius: 16px;
-    border: 1.5px dashed
-      ${isAlarmingRing
-        ? `color-mix(in srgb, ${accentColor} 65%, transparent)`
-        : accentColor};
-    background: ${hasDownNode
-      ? `color-mix(in srgb, ${tokens.critical} 4.5%, transparent)`
-      : isOpenRing
-      ? `color-mix(in srgb, ${tokens.warning} 4.5%, transparent)`
-      : tokens.mode === 'dark'
-      ? 'rgba(255, 255, 255, 0.014)'
-      : 'rgba(15, 23, 42, 0.02)'};
+    border-radius: 10px;
+    border: ${isAlarmingRing ? '2px solid' : '1.5px solid'} ${borderColor};
+    box-shadow: ${isAlarmingRing && tokens.criticalHalo !== 'none' ? tokens.criticalHalo : 'none'};
+    background: ${tokens.ringBg};
     pointer-events: none;
     position: relative;
     opacity: ${effectiveDimmed ? 0.14 : isDimmed && isAlarmingRing ? 0.9 : 1};
@@ -66,15 +57,12 @@ const RingGroupNodeComponent: React.FC<NodeProps<RingGroupFlowNode>> = ({ data }
     padding: 2px 11px;
     border-radius: 999px;
     font-size: ${titleFontSize}px;
-    font-weight: 800;
+    font-weight: 700;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    background: ${tokens.canvasBg};
-    border: 1px solid
-      ${hasDownNode || isOpenRing
-        ? `color-mix(in srgb, ${accentColor} 55%, transparent)`
-        : tokens.surfaceBorderStrong};
-    color: ${hasDownNode ? tokens.critical : isOpenRing ? tokens.warning : tokens.textSecondary};
+    background: ${tokens.ringTitleBg};
+    border: 1.5px solid ${borderColor};
+    color: ${titleTextColor};
     white-space: nowrap;
   `;
 
@@ -82,8 +70,14 @@ const RingGroupNodeComponent: React.FC<NodeProps<RingGroupFlowNode>> = ({ data }
     <div className={containerClass}>
       <div className={badgeClass}>
         <span>{ringId}</span>
-        <span style={{ opacity: 0.65, fontWeight: 600 }}>· {nodeCount}</span>
-        {isOpenRing && <span>· 🔓 ANEL ABERTO</span>}
+        <span style={{ opacity: 0.72, fontWeight: 600 }}>· {nodeCount}</span>
+        {isOpenRing && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <span>·</span>
+            <UnlockIcon size={Math.max(12, Math.round(titleFontSize))} />
+            <span>ANEL ABERTO</span>
+          </span>
+        )}
       </div>
     </div>
   );

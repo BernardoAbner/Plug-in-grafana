@@ -24,16 +24,41 @@ export interface TopologyIncident {
   impactScore: number;
 }
 
+export interface GraphAnalysisOptions {
+  /** Nós simulados como DOWN para preparação do modo What-If (não muta byNodeId) */
+  simulatedDownNodeIds?: Set<string>;
+  /** Enlaces simulados como DOWN para preparação do modo What-If (não muta byEdgeId) */
+  simulatedDownEdgeIds?: Set<string>;
+}
+
+export interface RingStructureAnalysis {
+  ringId: string;
+  /** true apenas quando existe componente biconexo com >= 3 nós distintos envolvendo membros do grupo */
+  isRedundantRing: boolean;
+  /** Nós membros do grupo pertencentes ao(s) ciclo(s) redundante(s) */
+  cycleMemberNodeIds: Set<string>;
+  /** Todos os nós (membros + agregadores) pertencentes ao(s) ciclo(s) redundante(s) */
+  cycleAllNodeIds: Set<string>;
+  /** Enlaces reais que integram o(s) ciclo(s) redundante(s) */
+  cycleEdgeIds: Set<string>;
+  /** Nós membros do grupo pendurados fora do ciclo (cauda / ramificação sem redundância) */
+  spurNodeIds: Set<string>;
+  /** Agregadores diretamente acoplados ao grupo */
+  aggregatorIds: Set<string>;
+}
+
 export interface GraphAnalysisResult {
   /** Mapa node_id -> quantidade de switches impactados a jusante (para causas prováveis) */
   probableCauseMap: Record<string, number>;
   /** Mapa node_id -> node_id da causa provável que o tornou inacessível */
   impactedByMap: Record<string, string>;
-  /** Conjunto de anéis genuinamente redundantes (2-edge-connected aos agregadores) */
+  /** Conjunto de anéis genuinamente redundantes (componente biconexo >= 3 nós) */
   redundantRingIds: Set<string>;
-  /** Conjunto de grupos sem redundância estrutural (radial/estrela/linear, ex.: ANEL-06) */
+  /** Conjunto de grupos sem redundância estrutural (radial/estrela/linear/LACP puro) */
   noRedundancyRingIds: Set<string>;
-  /** Conjunto de anéis redundantes atualmente abertos por falha em >=1 enlace */
+  /** Nós em ramificação/cauda pendurados fora do ciclo de um anel redundante */
+  spurNodeIds: Set<string>;
+  /** Conjunto de anéis redundantes atualmente abertos por quebra real no ciclo L2 */
   openRingIds: Set<string>;
   /** Risco preditivo de 2ª falha para cada anel aberto */
   openRingRisks: Record<string, OpenRingSecondFailureRisk>;
@@ -48,12 +73,66 @@ export interface FocusHighlightResult {
   edgeIds: Set<string>;
 }
 
-export function isAccessRingGroup(ringId: string | undefined): boolean {
+function isRadioNode(node: TopologyNode, allEdges?: TopologyEdge[]): boolean {
+  if (node.role === 'radio') {
+    return true;
+  }
+  const upper = (node.ring_id || '').trim().toUpperCase();
+  if (upper === 'RF-LINK') {
+    return true;
+  }
+  if (!allEdges) {
+    return false;
+  }
+  return allEdges.some(
+    (e) =>
+      (e.is_rf || e.media_type === 'RF') &&
+      (e.source_id === node.node_id || e.target_id === node.node_id)
+  );
+}
+
+/**
+ * Determina de forma 100% plug-and-play (sem depender de nomes fixos) se um grupo
+ * representa uma ponte de rádios RF (que jamais deve entrar na contagem de anéis).
+ */
+export function isRadioGroup(
+  ringId: string | undefined,
+  allNodes?: TopologyNode[],
+  allEdges?: TopologyEdge[]
+): boolean {
   if (!ringId) {
     return false;
   }
   const upper = ringId.trim().toUpperCase();
-  return upper !== '' && upper !== 'CORE' && upper !== 'DIST';
+  if (upper === 'RF-LINK') {
+    return true;
+  }
+  if (!allNodes || allNodes.length === 0) {
+    return false;
+  }
+  const members = allNodes.filter((n) => (n.ring_id || '').trim() === ringId.trim());
+  if (members.length === 0) {
+    return false;
+  }
+  return members.every((n) => isRadioNode(n, allEdges));
+}
+
+export function isAccessRingGroup(
+  ringId: string | undefined,
+  allNodes?: TopologyNode[],
+  allEdges?: TopologyEdge[]
+): boolean {
+  if (!ringId) {
+    return false;
+  }
+  const upper = ringId.trim().toUpperCase();
+  if (upper === '' || upper === 'CORE' || upper === 'DIST' || upper === 'RF-LINK') {
+    return false;
+  }
+  if (allNodes && isRadioGroup(ringId, allNodes, allEdges)) {
+    return false;
+  }
+  return true;
 }
 
 function buildAdjacency(
@@ -111,7 +190,7 @@ function computeCoreDistances(
 }
 
 /**
- * Extrai o subgrafo de um grupo de acesso (switches do grupo + agregadores diretamente ligados).
+ * Extrai o subgrafo de um grupo de acesso (switches do grupo + agregadores diretamente acoplados).
  */
 export function extractRingSubgraph(
   ringId: string,
@@ -142,58 +221,223 @@ export function extractRingSubgraph(
     }
   }
 
-  // Se houver 2+ agregadores alimentando o anel, eles são interconectados pelo backbone superior
   return { memberIds, aggregatorIds, subEdges };
 }
 
 /**
- * Testa matematicamente se um grupo forma um ANEL REDUNDANTE REAL:
- * Para qualquer 1 aresta removida do subgrafo, 100% dos membros do grupo
- * permanecem alcançáveis a partir dos agregadores (2-edge-connected ao backbone).
+ * Analisa matematicamente a estrutura de um grupo usando Componentes Biconexos de Tarjan
+ * sobre grafo simples (arestas paralelas colapsadas):
+ *  - Exclui grupos de Rádio/RF (nunca contam como anel).
+ *  - Colapsa arestas paralelas (LACP / EtherChannel entre A <-> B NÃO forma anel).
+ *  - Exige componente biconexo com >= 3 nós distintos envolvendo membros do grupo.
+ *  - Suporta Anel com Cauda/Ramificação (ex.: ANEL-01 na SIM-MQ01): separa nós do ciclo
+ *    (`cycleMemberNodeIds`) de nós pendurados em cauda sem redundância (`spurNodeIds`).
+ */
+export function analyzeRingStructure(
+  ringId: string,
+  allNodes: TopologyNode[],
+  allEdges: TopologyEdge[]
+): RingStructureAnalysis {
+  const empty: RingStructureAnalysis = {
+    ringId,
+    isRedundantRing: false,
+    cycleMemberNodeIds: new Set(),
+    cycleAllNodeIds: new Set(),
+    cycleEdgeIds: new Set(),
+    spurNodeIds: new Set(),
+    aggregatorIds: new Set(),
+  };
+
+  if (!isAccessRingGroup(ringId, allNodes, allEdges)) {
+    return empty;
+  }
+
+  const { memberIds, aggregatorIds, subEdges } = extractRingSubgraph(ringId, allNodes, allEdges);
+  if (memberIds.size === 0) {
+    return empty;
+  }
+
+  // 1) Constrói grafo simples não-direcionado (colapsa arestas paralelas / LACP!)
+  const vertexIds = Array.from(new Set<string>([...memberIds, ...aggregatorIds]));
+  const simpleAdj = new Map<string, Set<string>>();
+  for (const v of vertexIds) {
+    simpleAdj.set(v, new Set());
+  }
+
+  const addSimpleEdge = (u: string, v: string) => {
+    if (u === v) {
+      return;
+    }
+    simpleAdj.get(u)?.add(v);
+    simpleAdj.get(v)?.add(u);
+  };
+
+  for (const e of subEdges) {
+    addSimpleEdge(e.source_id, e.target_id);
+  }
+
+  // 2) Se >= 2 agregadores alimentam o grupo, conecta agregadores que se alcançam pelo backbone
+  //    (fora dos membros do grupo) para refletir o fechamento real de anéis dual-homed (ex.: ANEL-03)
+  if (aggregatorIds.size >= 2) {
+    const outsideAdj = new Map<string, string[]>();
+    for (const n of allNodes) {
+      if (!memberIds.has(n.node_id)) {
+        outsideAdj.set(n.node_id, []);
+      }
+    }
+    for (const e of allEdges) {
+      if (!memberIds.has(e.source_id) && !memberIds.has(e.target_id)) {
+        outsideAdj.get(e.source_id)?.push(e.target_id);
+        outsideAdj.get(e.target_id)?.push(e.source_id);
+      }
+    }
+
+    const aggList = Array.from(aggregatorIds);
+    const seenAgg = new Set<string>();
+    for (const startAgg of aggList) {
+      if (seenAgg.has(startAgg)) {
+        continue;
+      }
+      const reached = new Set<string>([startAgg]);
+      const q = [startAgg];
+      let head = 0;
+      while (head < q.length) {
+        const curr = q[head++];
+        for (const nb of outsideAdj.get(curr) ?? []) {
+          if (!reached.has(nb)) {
+            reached.add(nb);
+            q.push(nb);
+          }
+        }
+      }
+      const groupAggs = aggList.filter((a) => reached.has(a));
+      groupAggs.forEach((a) => seenAgg.add(a));
+      for (let i = 0; i < groupAggs.length - 1; i++) {
+        addSimpleEdge(groupAggs[i], groupAggs[i + 1]);
+      }
+    }
+  }
+
+  // 3) Algoritmo de Tarjan para Componentes Biconexos (BCC) sobre o grafo simples
+  const disc = new Map<string, number>();
+  const low = new Map<string, number>();
+  const parent = new Map<string, string | null>();
+  const edgeStack: Array<[string, string]> = [];
+  const biconnectedComponents: Array<Set<string>> = [];
+  let timer = 0;
+
+  const dfs = (u: string) => {
+    timer += 1;
+    disc.set(u, timer);
+    low.set(u, timer);
+
+    const neighbors = Array.from(simpleAdj.get(u) ?? []);
+    for (const v of neighbors) {
+      if (!disc.has(v)) {
+        parent.set(v, u);
+        edgeStack.push([u, v]);
+        dfs(v);
+        low.set(u, Math.min(low.get(u)!, low.get(v)!));
+
+        if (low.get(v)! >= disc.get(u)!) {
+          const comp = new Set<string>();
+          while (edgeStack.length > 0) {
+            const [eu, ev] = edgeStack.pop()!;
+            comp.add(eu);
+            comp.add(ev);
+            if ((eu === u && ev === v) || (eu === v && ev === u)) {
+              break;
+            }
+          }
+          biconnectedComponents.push(comp);
+        }
+      } else if (v !== parent.get(u) && disc.get(v)! < disc.get(u)!) {
+        edgeStack.push([u, v]);
+        low.set(u, Math.min(low.get(u)!, disc.get(v)!));
+      }
+    }
+  };
+
+  for (const v of vertexIds) {
+    if (!disc.has(v)) {
+      parent.set(v, null);
+      dfs(v);
+      if (edgeStack.length > 0) {
+        const comp = new Set<string>();
+        while (edgeStack.length > 0) {
+          const [eu, ev] = edgeStack.pop()!;
+          comp.add(eu);
+          comp.add(ev);
+        }
+        biconnectedComponents.push(comp);
+      }
+    }
+  }
+
+  // 4) Um componente biconexo representa um anel redundante real se tiver >= 3 nós distintos
+  //    e contiver ao menos 1 switch membro do grupo
+  const cycleAllNodeIds = new Set<string>();
+  const cycleMemberNodeIds = new Set<string>();
+
+  for (const comp of biconnectedComponents) {
+    if (comp.size < 3) {
+      continue;
+    }
+    let hasMember = false;
+    for (const id of comp) {
+      if (memberIds.has(id)) {
+        hasMember = true;
+        break;
+      }
+    }
+    if (!hasMember) {
+      continue;
+    }
+    for (const id of comp) {
+      cycleAllNodeIds.add(id);
+      if (memberIds.has(id)) {
+        cycleMemberNodeIds.add(id);
+      }
+    }
+  }
+
+  const cycleEdgeIds = new Set<string>();
+  for (const e of subEdges) {
+    if (e.source_id !== e.target_id && cycleAllNodeIds.has(e.source_id) && cycleAllNodeIds.has(e.target_id)) {
+      cycleEdgeIds.add(e.edge_id);
+    }
+  }
+
+  const spurNodeIds = new Set<string>();
+  if (cycleMemberNodeIds.size > 0) {
+    for (const mId of memberIds) {
+      if (!cycleMemberNodeIds.has(mId)) {
+        spurNodeIds.add(mId);
+      }
+    }
+  }
+
+  return {
+    ringId,
+    isRedundantRing: cycleMemberNodeIds.size > 0 && cycleEdgeIds.size >= 2,
+    cycleMemberNodeIds,
+    cycleAllNodeIds,
+    cycleEdgeIds,
+    spurNodeIds,
+    aggregatorIds,
+  };
+}
+
+/**
+ * Testa matematicamente se um grupo possui um ANEL REDUNDANTE REAL
+ * (componente biconexo com >= 3 nós distintos no grafo simples).
  */
 export function checkRingStructuralRedundancy(
   ringId: string,
   allNodes: TopologyNode[],
   allEdges: TopologyEdge[]
 ): boolean {
-  const { memberIds, aggregatorIds, subEdges } = extractRingSubgraph(ringId, allNodes, allEdges);
-  if (memberIds.size === 0 || subEdges.length < memberIds.size + (aggregatorIds.size > 0 ? 1 : 0)) {
-    return false;
-  }
-
-  const roots = aggregatorIds.size > 0 ? Array.from(aggregatorIds) : [Array.from(memberIds)[0]];
-
-  for (const removedEdge of subEdges) {
-    const reachable = new Set<string>(roots);
-    const queue = [...roots];
-    let head = 0;
-    while (head < queue.length) {
-      const curr = queue[head++];
-      for (const e of subEdges) {
-        if (e.edge_id === removedEdge.edge_id) {
-          continue;
-        }
-        let next: string | null = null;
-        if (e.source_id === curr) {
-          next = e.target_id;
-        } else if (e.target_id === curr) {
-          next = e.source_id;
-        }
-        if (next && !reachable.has(next)) {
-          reachable.add(next);
-          queue.push(next);
-        }
-      }
-    }
-
-    for (const mId of memberIds) {
-      if (!reachable.has(mId)) {
-        return false;
-      }
-    }
-  }
-
-  return true;
+  return analyzeRingStructure(ringId, allNodes, allEdges).isRedundantRing;
 }
 
 function formatEdgeShortLabel(edge: TopologyEdge, nodeById: Map<string, TopologyNode>): string {
@@ -205,10 +449,11 @@ function formatEdgeShortLabel(edge: TopologyEdge, nodeById: Map<string, Topology
 }
 
 /**
- * Motor de Inteligência de Grafo OT v2:
+ * Motor de Inteligência de Grafo OT v3:
  *  - Causa Provável vs. Impactado (BFS a partir do Core)
- *  - Classificação real Anel Redundante vs. Sem Redundância (corrige ANEL-06)
- *  - Anel Aberto + Predição de impacto em 2ª falha
+ *  - Detecção de Anel por Componentes Biconexos de Tarjan (suporta anel com cauda,
+ *    imune a LACP/cabos paralelos, cascatas/estrelas e exclui pontes RF)
+ *  - Anel Aberto estritamente por continuidade L2 do ciclo + Predição de impacto em 2ª falha
  *  - Detecção de portas REP ALT por switch
  *  - Lista consolidada de Incidentes agrupada por Causa Provável e ordenada por Impacto
  */
@@ -217,12 +462,15 @@ export function analyzeTopologyGraph(
   edges: TopologyEdge[],
   byNodeId: Record<string, SwitchTelemetry>,
   byEdgeId: Record<string, EdgeTelemetry>,
-  edgeDevices: EdgeDevice[] = []
+  edgeDevices: EdgeDevice[] = [],
+  options?: GraphAnalysisOptions
 ): GraphAnalysisResult {
   const nodeById = new Map(nodes.map((n) => [n.node_id, n]));
   const adj = buildAdjacency(nodes, edges);
   const roots = findRootNodeIds(nodes);
   const coreDist = computeCoreDistances(nodes, adj);
+  const simulatedDownNodeIds = options?.simulatedDownNodeIds;
+  const simulatedDownEdgeIds = options?.simulatedDownEdgeIds;
 
   const deviceCountByNode: Record<string, number> = {};
   for (const d of edgeDevices) {
@@ -234,7 +482,6 @@ export function analyzeTopologyGraph(
   for (const edge of edges) {
     const eTel = byEdgeId[edge.edge_id];
     if (edge.is_blocked || eTel?.status === 'blocked') {
-      // Associa o indicador REP ALT ao switch de menor hierarquia ou origem do bloqueio
       const srcNode = nodeById.get(edge.source_id);
       const dstNode = nodeById.get(edge.target_id);
       const targetSwitch =
@@ -257,10 +504,13 @@ export function analyzeTopologyGraph(
     }
   }
 
-  // 2) Causa Provável vs. Impactado
+  // 2) Causa Provável vs. Impactado (estritamente nós DOWN / offline ou em simulatedDownNodeIds)
   const downSet = new Set<string>();
   for (const n of nodes) {
-    if (byNodeId[n.node_id]?.status === 'down') {
+    const tel = byNodeId[n.node_id];
+    const isOffline = tel?.status === 'down' || tel?.icmpPing === 0;
+    const isSimulatedDown = Boolean(simulatedDownNodeIds?.has(n.node_id));
+    if (isOffline || isSimulatedDown) {
       downSet.add(n.node_id);
     }
   }
@@ -342,46 +592,79 @@ export function analyzeTopologyGraph(
     }
   }
 
-  // 3) Classificação estrutural dos grupos de anel (Anel Redundante vs. Sem Redundância) + Anel Aberto + Risco de 2ª falha
+  // 3) Classificação estrutural dos grupos de acesso via Tarjan (excluindo Pontes RF!)
   const redundantRingIds = new Set<string>();
   const noRedundancyRingIds = new Set<string>();
+  const spurNodeIds = new Set<string>();
   const openRingIds = new Set<string>();
   const openRingRisks: Record<string, OpenRingSecondFailureRisk> = {};
 
   const distinctAccessRings = Array.from(
-    new Set(nodes.map((n) => n.ring_id).filter((r) => isAccessRingGroup(r)))
+    new Set(nodes.map((n) => n.ring_id).filter((r) => isAccessRingGroup(r, nodes, edges)))
   );
 
   for (const ringId of distinctAccessRings) {
-    const isRedundant = checkRingStructuralRedundancy(ringId, nodes, edges);
-    if (isRedundant) {
-      redundantRingIds.add(ringId);
-    } else {
+    const structure = analyzeRingStructure(ringId, nodes, edges);
+    if (!structure.isRedundantRing) {
       noRedundancyRingIds.add(ringId);
       continue;
     }
 
-    // Verifica se algum enlace do anel redundante está DOWN atualmente (quando os switches não estão todos mortos)
-    const { memberIds, aggregatorIds, subEdges } = extractRingSubgraph(ringId, nodes, edges);
-    const brokenEdges = subEdges.filter(
-      (e) => !e.is_blocked && byEdgeId[e.edge_id]?.status === 'down'
-    );
+    redundantRingIds.add(ringId);
+    for (const sId of structure.spurNodeIds) {
+      spurNodeIds.add(sId);
+    }
 
-    if (brokenEdges.length > 0) {
+    // Regra estrita de continuidade topológica L2 para Anel Aberto (isRingOpen):
+    // Considera exclusivamente nós e enlaces pertencentes ao CICLO do componente biconexo.
+    // Nós pendurados em cauda/ramificação ou alertas de saúde em nós UP NÃO abrem o anel.
+    const { memberIds, aggregatorIds, subEdges } = extractRingSubgraph(ringId, nodes, edges);
+    const cycleEdges = subEdges.filter((e) => structure.cycleEdgeIds.has(e.edge_id));
+
+    const downCycleNodeIds: string[] = [];
+    for (const cId of structure.cycleAllNodeIds) {
+      if (downSet.has(cId)) {
+        downCycleNodeIds.push(cId);
+      }
+    }
+
+    const brokenCycleEdges = cycleEdges.filter((e) => {
+      const isRepBlocked = e.is_blocked || byEdgeId[e.edge_id]?.status === 'blocked';
+      if (isRepBlocked) {
+        return false;
+      }
+      const isEdgeSimulatedDown = Boolean(simulatedDownEdgeIds?.has(e.edge_id));
+      const isEdgeInterfaceDown = byEdgeId[e.edge_id]?.status === 'down';
+      const touchesDownNode = downSet.has(e.source_id) || downSet.has(e.target_id);
+      return isEdgeSimulatedDown || isEdgeInterfaceDown || touchesDownNode;
+    });
+
+    const isRingOpen = downCycleNodeIds.length > 0 || brokenCycleEdges.length > 0;
+
+    if (isRingOpen) {
       openRingIds.add(ringId);
 
       // Simula 2ª falha em cada enlace operacional restante do subgrafo (em anel aberto, REP ALT assume forwarding!)
       const activeRemainingEdges = subEdges.filter(
-        (e) => !brokenEdges.some((b) => b.edge_id === e.edge_id) && byEdgeId[e.edge_id]?.status !== 'down'
+        (e) =>
+          !brokenCycleEdges.some((b) => b.edge_id === e.edge_id) &&
+          !simulatedDownEdgeIds?.has(e.edge_id) &&
+          byEdgeId[e.edge_id]?.status !== 'down' &&
+          !downSet.has(e.source_id) &&
+          !downSet.has(e.target_id)
       );
-      const ringRoots = (aggregatorIds.size > 0 ? Array.from(aggregatorIds) : [Array.from(memberIds)[0]]).filter(
-        (id) => !downSet.has(id)
-      );
+      const ringRoots = (
+        aggregatorIds.size > 0 ? Array.from(aggregatorIds) : [Array.from(structure.cycleMemberNodeIds)[0]]
+      ).filter((id) => !downSet.has(id));
 
       let worstIsolatedIds: string[] = [];
       let worstNextEdge: TopologyEdge | undefined;
 
       for (const candidateFailEdge of activeRemainingEdges) {
+        // Avalia 2ª falha em qualquer enlace operacional do ciclo restante
+        if (!structure.cycleEdgeIds.has(candidateFailEdge.edge_id)) {
+          continue;
+        }
         const reach = new Set<string>(ringRoots);
         const q = [...ringRoots];
         let qh = 0;
@@ -408,9 +691,13 @@ export function analyzeTopologyGraph(
 
       if (worstNextEdge && worstIsolatedIds.length > 0) {
         const isolatedDevices = worstIsolatedIds.reduce((acc, id) => acc + (deviceCountByNode[id] ?? 0), 0);
+        const primaryBreakLabel =
+          brokenCycleEdges.length > 0
+            ? formatEdgeShortLabel(brokenCycleEdges[0], nodeById)
+            : `Switch fora: ${nodeById.get(downCycleNodeIds[0])?.label || downCycleNodeIds[0]}`;
         openRingRisks[ringId] = {
           ringId,
-          brokenEdgeLabel: formatEdgeShortLabel(brokenEdges[0], nodeById),
+          brokenEdgeLabel: primaryBreakLabel,
           criticalNextEdgeLabel: formatEdgeShortLabel(worstNextEdge, nodeById),
           maxIsolatedSwitches: worstIsolatedIds.length,
           maxIsolatedEdgeDevices: isolatedDevices,
@@ -451,7 +738,7 @@ export function analyzeTopologyGraph(
       probableCauseLabel: causeLabel,
       detail,
       focusNodeIds: allAffectedNodeIds,
-      ringId: isAccessRingGroup(causeNode.ring_id) ? causeNode.ring_id : undefined,
+      ringId: isAccessRingGroup(causeNode.ring_id, nodes, edges) ? causeNode.ring_id : undefined,
       affectedSwitches: allAffectedNodeIds.length,
       affectedEdgeDevices: totalDevices,
       impactScore: 1000 + allAffectedNodeIds.length * 25 + totalDevices,
@@ -459,8 +746,6 @@ export function analyzeTopologyGraph(
   }
 
   for (const ringId of openRingIds) {
-    // Se o anel abriu apenas porque um switch inteiro caiu, não duplica se já houver incidente crítico cobrindo todos os nós caídos;
-    // mas se o anel abriu com switches ainda UP (SPOF silencioso), registra incidente dedicado com risco de 2ª falha!
     const ringMembers = nodes.filter((n) => n.ring_id === ringId);
     const upMembers = ringMembers.filter((n) => !downSet.has(n.node_id));
     if (upMembers.length === 0) {
@@ -532,7 +817,7 @@ export function analyzeTopologyGraph(
       probableCauseLabel: label,
       detail: `${node.hostname} (${node.ip || 'sem IP'}) — ${reasons.join(', ')}.`,
       focusNodeIds: [node.node_id],
-      ringId: isAccessRingGroup(node.ring_id) ? node.ring_id : undefined,
+      ringId: isAccessRingGroup(node.ring_id, nodes, edges) ? node.ring_id : undefined,
       affectedSwitches: 1,
       affectedEdgeDevices: devCount,
       impactScore: 100 + devCount,
@@ -546,6 +831,7 @@ export function analyzeTopologyGraph(
     impactedByMap,
     redundantRingIds,
     noRedundancyRingIds,
+    spurNodeIds,
     openRingIds,
     openRingRisks,
     repAltPortsByNode,
@@ -586,7 +872,7 @@ export function computeFocusSet(
     for (const { neighborId, edge } of adj.get(curr) ?? []) {
       const nbD = coreDist.get(neighborId) ?? Number.POSITIVE_INFINITY;
       const sameRing =
-        isAccessRingGroup(focusedNode.ring_id) && edge.ring_id === focusedNode.ring_id;
+        isAccessRingGroup(focusedNode.ring_id, nodes, edges) && edge.ring_id === focusedNode.ring_id;
 
       if (nbD < currD || (sameRing && nbD <= currD)) {
         nodeIds.add(neighborId);
