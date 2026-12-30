@@ -65,7 +65,7 @@ interface HeaderStripProps {
   onClearFocus: () => void;
   onToggleIncidents: (anchorRect: DOMRect) => void;
   onToggleEdgeDevicesSummary?: (anchorRect: DOMRect) => void;
-  onClickSwitchesCounter?: (anchorRect: DOMRect) => void;
+  onClickSwitchesCounter?: () => void;
   onClickOpenRingsCounter?: () => void;
   onClickL1Counter?: () => void;
   onSearchChange: (q: string) => void;
@@ -129,7 +129,6 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
 }) => {
   const alertsBtnRef = useRef<HTMLButtonElement | null>(null);
   const edgeSummaryBtnRef = useRef<HTMLButtonElement | null>(null);
-  const switchesCounterBtnRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -874,15 +873,14 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
 
         <div className={statusBarClass} aria-label="Resumo operacional">
           <button
-            ref={switchesCounterBtnRef}
             type="button"
             className={statusCounterBtnClass(false)}
-            onClick={() => {
-              if (switchesCounterBtnRef.current) {
-                onClickSwitchesCounter?.(switchesCounterBtnRef.current.getBoundingClientRect());
-              }
-            }}
-            title="Ver incidentes de switches"
+            onClick={() => onClickSwitchesCounter?.()}
+            title={
+              stats.switchesDown > 0 || stats.switchesWarning > 0
+                ? 'Centralizar nos switches fora ou em alerta'
+                : 'Todos os switches estão operacionais'
+            }
           >
             <span>Switches</span>
             <strong style={{ color: tokens.textPrimary }}>

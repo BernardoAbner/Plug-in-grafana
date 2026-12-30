@@ -45,7 +45,9 @@ interface TopologyPopoverHostProps {
   tokens: TopologyThemeTokens;
   onSelectIncident: (incident: TopologyIncident) => void;
   onFocusNode: (nodeId: string) => void;
+  onLocateNodeOnly?: (nodeId: string) => void;
   onIsolatePath?: (nodeId: string) => void;
+  onOpenEdgeTopology?: (nodeId: string) => void;
   canIsolateNode?: (nodeId: string) => boolean;
   onDrillToSala: (targetSala: string) => void;
   initialEdgeDeviceFilter?: string;
@@ -112,7 +114,9 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
   tokens,
   onSelectIncident,
   onFocusNode,
+  onLocateNodeOnly,
   onIsolatePath,
+  onOpenEdgeTopology,
   canIsolateNode,
   onDrillToSala,
   initialEdgeDeviceFilter = '',
@@ -302,7 +306,11 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
         tokens={tokens}
         showParentSwitch
         onSelectParentNode={(parentNodeId) => {
-          onFocusNode(parentNodeId);
+          if (onLocateNodeOnly) {
+            onLocateNodeOnly(parentNodeId);
+          } else {
+            onFocusNode(parentNodeId);
+          }
         }}
         onClose={handleClose}
         onMouseEnter={handleMouseEnter}
@@ -584,6 +592,9 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
         byDeviceId={byDeviceId}
         tokens={tokens}
         initialQuery={initialEdgeDeviceFilter}
+        onOpenEdgeTopology={
+          onOpenEdgeTopology && devices.length > 0 ? () => onOpenEdgeTopology(nodeId) : undefined
+        }
         onClose={handleClose}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}

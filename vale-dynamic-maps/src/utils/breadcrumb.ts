@@ -3,7 +3,7 @@ import { TopologyNode } from '../types';
 export interface BreadcrumbItem {
   id: string;
   label: string;
-  kind: 'sala' | 'ring' | 'node' | 'path';
+  kind: 'sala' | 'ring' | 'node' | 'path' | 'edge_topology';
   value: string;
   isCurrent: boolean;
 }
@@ -135,8 +135,9 @@ export function buildBreadcrumbItems(params: {
   activeRing: string | null;
   focusedNodeLabel: string | null;
   isolatedPathLabel?: string | null;
+  edgeTopologyLabel?: string | null;
 }): BreadcrumbItem[] {
-  const { salaTrail, activeSala, activeRing, focusedNodeLabel, isolatedPathLabel } = params;
+  const { salaTrail, activeSala, activeRing, focusedNodeLabel, isolatedPathLabel, edgeTopologyLabel } = params;
   const effectiveTrail =
     salaTrail.length > 0 ? salaTrail : activeSala ? [activeSala] : ['TOPOLOGIA'];
 
@@ -147,7 +148,14 @@ export function buildBreadcrumbItems(params: {
     value: sala,
   }));
 
-  if (isolatedPathLabel) {
+  if (edgeTopologyLabel) {
+    rawItems.push({
+      id: `edge_topology:${edgeTopologyLabel}`,
+      label: `${edgeTopologyLabel.toUpperCase()} (BORDA)`,
+      kind: 'edge_topology',
+      value: edgeTopologyLabel,
+    });
+  } else if (isolatedPathLabel) {
     rawItems.push({
       id: `path:${isolatedPathLabel}`,
       label: `${isolatedPathLabel.toUpperCase()} (CAMINHO)`,

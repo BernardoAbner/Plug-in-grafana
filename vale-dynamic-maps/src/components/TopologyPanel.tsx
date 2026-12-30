@@ -43,9 +43,20 @@ import {
   saveStoredSalaTrail,
   updateSalaBreadcrumbTrail,
 } from '../utils/breadcrumb';
-import { searchTopologyDetailed } from '../utils/searchMatcher';
+import { classifyEdgeDeviceDuplex, searchTopologyDetailed } from '../utils/searchMatcher';
 import { canIsolateNodePath, extractUpstreamPathSubgraph } from '../utils/pathExtractor';
+import {
+  buildSwitchEdgeDevicesView,
+  EDGE_DEVICE_NODE_HEIGHT,
+  EDGE_DEVICE_NODE_WIDTH,
+} from '../utils/edgeDevicesLayout';
 import { NODE_HEIGHT, NODE_WIDTH, SwitchFlowNode, SwitchNode } from './SwitchNode';
+import {
+  EdgeDeviceFlowEdge,
+  EdgeDeviceFlowNode,
+  EdgeDeviceLinkEdge,
+  EdgeDeviceNode,
+} from './EdgeDeviceNode';
 import { RingGroupFlowNode, RingGroupNode } from './RingGroupNode';
 import { TopologyEdgeLine, TopologyFlowEdge } from './TopologyEdge';
 import { HeaderStats, HeaderStrip, RingSummary } from './HeaderStrip';
@@ -62,21 +73,25 @@ import {
   DistSwitchIcon,
   LockIcon,
   MapIcon,
+  PlugIcon,
   RadioTowerIcon,
   RingIcon,
   RouteIcon,
   UnlockIcon,
 } from './icons/TopologyIcons';
 
-type AnyFlowNode = SwitchFlowNode | RingGroupFlowNode;
+type AnyFlowNode = SwitchFlowNode | RingGroupFlowNode | EdgeDeviceFlowNode;
+type AnyFlowEdge = TopologyFlowEdge | EdgeDeviceFlowEdge;
 
 const nodeTypes = {
   switchNode: SwitchNode,
   ringGroup: RingGroupNode,
+  edgeDeviceNode: EdgeDeviceNode,
 };
 
 const edgeTypes = {
   topologyEdge: TopologyEdgeLine,
+  edgeDeviceEdge: EdgeDeviceLinkEdge,
 };
 
 function pickSmartHandles(
@@ -118,14 +133,16 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
-  const [rfInstance, setRfInstance] = useState<ReactFlowInstance<AnyFlowNode, TopologyFlowEdge> | null>(null);
+  const [rfInstance, setRfInstance] = useState<ReactFlowInstance<AnyFlowNode, AnyFlowEdge> | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadStoredTheme(options.defaultTheme ?? 'dark'));
   const [visualLayer, setVisualLayer] = useState<VisualLayer>(options.defaultVisualLayer ?? 'operation');
   const lineStyle: EdgeLineStyle = options.edgeLineStyle ?? 'smoothstep';
   const [showMiniMap, setShowMiniMap] = useState<boolean>(false);
   const [activeRing, setActiveRing] = useState<string | null>(null);
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [locatedNodeId, setLocatedNodeId] = useState<string | null>(null);
   const [isolatedPathTargetId, setIsolatedPathTargetId] = useState<string | null>(null);
+  const [edgeTopologyNodeId, setEdgeTopologyNodeId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [initialEdgeDeviceFilter, setInitialEdgeDeviceFilter] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -176,8 +193,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       return;
     }
     setFocusedNodeId(null);
+    setLocatedNodeId(null);
     setActiveRing(null);
     setIsolatedPathTargetId(null);
+    setEdgeTopologyNodeId(null);
     closePopover();
     setSalaTrail((prev) => {
       const next = updateSalaBreadcrumbTrail(prev, effectiveSala);
@@ -196,7 +215,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setFocusedNodeId(null);
+        setLocatedNodeId(null);
         setIsolatedPathTargetId(null);
+        setEdgeTopologyNodeId(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -246,6 +267,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   );
 
   const focusSet = useMemo(() => {
+    // Foco exclusivo em um único switch (ex.: ao clicar em um item de "Borda" no Header — não destaca o caminho!)
+    if (locatedNodeId) {
+      return { nodeIds: new Set<string>([locatedNodeId]), edgeIds: new Set<string>() };
+    }
     if (!focusedNodeId) {
       return null;
     }
@@ -261,7 +286,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       return { nodeIds: extracted.nodeIds, edgeIds: extracted.edgeIds };
     }
     return computeFocusSet(focusedNodeId, parsed.nodes, parsed.edges);
-  }, [focusedNodeId, parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, graphAnalysis]);
+  }, [locatedNodeId, focusedNodeId, parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, graphAnalysis]);
 
   // Busca 100% reativa e leve (Ctrl+K entrando na Borda): retorna null imediatamente ao apagar texto,
   // sem jamais recalcular layout, roteamento de arestas ou fitView durante a digitação.
@@ -271,9 +296,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   );
   const searchMatchNodeIds = searchDetailed?.nodeIds ?? null;
 
+  const activeSelectedNodeId = focusedNodeId ?? locatedNodeId;
   const focusedNode = useMemo(
-    () => (focusedNodeId ? parsed.nodes.find((n) => n.node_id === focusedNodeId) ?? null : null),
-    [focusedNodeId, parsed.nodes]
+    () => (activeSelectedNodeId ? parsed.nodes.find((n) => n.node_id === activeSelectedNodeId) ?? null : null),
+    [activeSelectedNodeId, parsed.nodes]
   );
 
   const focusedNodeLabel = focusedNode ? focusedNode.label || focusedNode.hostname : null;
@@ -284,9 +310,20 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   );
 
   const canIsolateSelected = useMemo(
-    () => canIsolateNodePath(focusedNodeId, parsed.nodes, parsed.edges),
-    [focusedNodeId, parsed.nodes, parsed.edges]
+    () => canIsolateNodePath(activeSelectedNodeId, parsed.nodes, parsed.edges),
+    [activeSelectedNodeId, parsed.nodes, parsed.edges]
   );
+
+  const edgeTopologyLayout = useMemo(() => {
+    if (!edgeTopologyNodeId) {
+      return null;
+    }
+    const parent = parsed.nodes.find((n) => n.node_id === edgeTopologyNodeId);
+    if (!parent) {
+      return null;
+    }
+    return buildSwitchEdgeDevicesView(parent, parsed.edgeDevices, telemetry.byDeviceId);
+  }, [edgeTopologyNodeId, parsed.nodes, parsed.edgeDevices, telemetry.byDeviceId]);
 
   const isolatedPathResult = useMemo(() => {
     if (!isolatedPathTargetId) {
@@ -338,8 +375,11 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   }, [parsed.edgeDevices, telemetry.byDeviceId]);
 
   const isIsolatedRingMode = useMemo(
-    () => !isolatedPathResult && isAccessRingGroup(activeRing ?? undefined, parsed.nodes, parsed.edges),
-    [isolatedPathResult, activeRing, parsed.nodes, parsed.edges]
+    () =>
+      !edgeTopologyLayout &&
+      !isolatedPathResult &&
+      isAccessRingGroup(activeRing ?? undefined, parsed.nodes, parsed.edges),
+    [edgeTopologyLayout, isolatedPathResult, activeRing, parsed.nodes, parsed.edges]
   );
 
   const ringView = useMemo(() => {
@@ -541,6 +581,58 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   }, []);
 
   const flowNodes: AnyFlowNode[] = useMemo(() => {
+    if (edgeTopologyLayout) {
+      const parent = edgeTopologyLayout.parentNode;
+      const counts = edgeDeviceCountsByNode[parent.node_id] ?? { total: 0, down: 0 };
+      const parentFlowNode: SwitchFlowNode = {
+        id: parent.node_id,
+        type: 'switchNode',
+        position: { x: parent.x, y: parent.y },
+        width: NODE_WIDTH,
+        height: NODE_HEIGHT,
+        draggable: false,
+        zIndex: TOPOLOGY_LAYER_Z.switchNodeFocused,
+        data: {
+          topologyNode: parent,
+          telemetry: telemetry.byNodeId[parent.node_id],
+          edgeDeviceCount: counts.total,
+          edgeDeviceDownCount: counts.down,
+          incidentCount: incidentCountByNode[parent.node_id] ?? 0,
+          repAltPorts: graphAnalysis.repAltPortsByNode[parent.node_id] ?? [],
+          tokens,
+          visualLayer,
+          isProbableCause: graphAnalysis.probableCauseMap[parent.node_id] !== undefined,
+          impactedCount: graphAnalysis.probableCauseMap[parent.node_id] ?? 0,
+          isImpacted: graphAnalysis.impactedByMap[parent.node_id] !== undefined,
+          hasL1Issue: l1IssueNodeIds.has(parent.node_id),
+          isFocused: true,
+          isIsolatedTarget: true,
+          isDimmed: false,
+          onDrillToSala: handleDrillToSala,
+          onClickIncidentBadge: handleNodeIncidentClick,
+          onClickEdgeDevicesBadge: handleNodeEdgeDevicesClick,
+        },
+      };
+
+      const deviceFlowNodes: EdgeDeviceFlowNode[] = edgeTopologyLayout.devices.map((item) => ({
+        id: `edge-dev:${item.device.device_id}`,
+        type: 'edgeDeviceNode',
+        position: { x: item.x, y: item.y },
+        width: EDGE_DEVICE_NODE_WIDTH,
+        height: EDGE_DEVICE_NODE_HEIGHT,
+        draggable: false,
+        selectable: false,
+        zIndex: TOPOLOGY_LAYER_Z.switchNode,
+        data: {
+          device: item.device,
+          telemetry: telemetry.byDeviceId[item.device.device_id],
+          tokens,
+        },
+      }));
+
+      return [parentFlowNode, ...deviceFlowNodes];
+    }
+
     const switchNodes: SwitchFlowNode[] = layoutNodes.map((node) => {
       const counts = edgeDeviceCountsByNode[node.node_id] ?? { total: 0, down: 0 };
       const isProbableCause = graphAnalysis.probableCauseMap[node.node_id] !== undefined;
@@ -556,7 +648,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           ? 'downstream'
           : 'upstream'
         : undefined;
-      const isFocused = (!isolatedPathResult && focusedNodeId === node.node_id) || isSearchHit || isIsolatedTarget;
+      const isFocused =
+        (!isolatedPathResult && (focusedNodeId === node.node_id || locatedNodeId === node.node_id)) ||
+        isSearchHit ||
+        isIsolatedTarget;
       const isDimmedByFocus = Boolean(!isolatedPathResult && focusSet && !focusSet.nodeIds.has(node.node_id));
       const isDimmedBySearch = Boolean(searchMatchNodeIds && !isSearchHit);
       const isDimmed = isDimmedByFocus || isDimmedBySearch;
@@ -595,16 +690,19 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
 
     return [...diagramGroupNodes, ...switchNodes];
   }, [
+    edgeTopologyLayout,
     diagramGroupNodes,
     layoutNodes,
     edgeDeviceCountsByNode,
     incidentCountByNode,
     graphAnalysis,
     focusedNodeId,
+    locatedNodeId,
     focusSet,
     isolatedPathResult,
     searchMatchNodeIds,
     telemetry.byNodeId,
+    telemetry.byDeviceId,
     tokens,
     visualLayer,
     l1IssueNodeIds,
@@ -613,7 +711,33 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     handleNodeEdgeDevicesClick,
   ]);
 
-  const flowEdges: TopologyFlowEdge[] = useMemo(() => {
+  const flowEdges: AnyFlowEdge[] = useMemo(() => {
+    if (edgeTopologyLayout) {
+      const parentId = edgeTopologyLayout.parentNode.node_id;
+      return edgeTopologyLayout.devices.map((item) => {
+        const dTel = telemetry.byDeviceId[item.device.device_id];
+        return {
+          id: `edge-dev-link:${item.device.device_id}`,
+          source: parentId,
+          target: `edge-dev:${item.device.device_id}`,
+          sourceHandle: 'bottom-s',
+          targetHandle: 'top-t',
+          type: 'edgeDeviceEdge',
+          zIndex: TOPOLOGY_LAYER_Z.edge,
+          data: {
+            svgPath: item.svgPath,
+            labelX: item.labelX,
+            labelY: item.labelY,
+            portLabel: item.portLabel,
+            status: dTel?.status ?? 'nodata',
+            isMismatch: classifyEdgeDeviceDuplex(item.device.speed_mbps, item.device.duplex) === 'duplex_mismatch',
+            isCableMoved: Boolean(dTel?.cableMovedSuspected),
+            tokens,
+          },
+        };
+      });
+    }
+
     const warnPct = options.trafficWarnPct ?? 70;
     const critPct = options.trafficCritPct ?? 85;
     const showPortLabels = options.showPortLabels !== false;
@@ -670,12 +794,14 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       };
     });
   }, [
+    edgeTopologyLayout,
     layoutNodes,
     visibleEdges,
     fullRouting,
     orthogonalSlots,
     allObstacleRects,
     telemetry.byEdgeId,
+    telemetry.byDeviceId,
     tokens,
     visualLayer,
     lineStyle,
@@ -781,6 +907,8 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const handleSelectRing = useCallback(
     (ringId: string | null) => {
       setIsolatedPathTargetId(null);
+      setEdgeTopologyNodeId(null);
+      setLocatedNodeId(null);
       setActiveRing(ringId);
       setFocusedNodeId(null);
       closePopover();
@@ -798,16 +926,32 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       }
       closePopover();
       setActiveRing(null);
+      setEdgeTopologyNodeId(null);
       setFocusedNodeId(null);
+      setLocatedNodeId(null);
       setIsolatedPathTargetId(nodeId);
     },
     [parsed.nodes, parsed.edges, closePopover]
   );
 
+  const handleOpenEdgeTopology = useCallback(
+    (nodeId: string) => {
+      closePopover();
+      setActiveRing(null);
+      setIsolatedPathTargetId(null);
+      setFocusedNodeId(null);
+      setLocatedNodeId(null);
+      setEdgeTopologyNodeId(nodeId);
+    },
+    [closePopover]
+  );
+
   const handleExitIsolatedPath = useCallback(() => {
     closePopover();
     setIsolatedPathTargetId(null);
+    setEdgeTopologyNodeId(null);
     setFocusedNodeId(null);
+    setLocatedNodeId(null);
     if (rfInstance) {
       window.requestAnimationFrame(() => rfInstance.fitView({ padding: 0.024, duration: 400 }));
     }
@@ -818,12 +962,12 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       return;
     }
     const timer = window.setTimeout(() => {
-      const pad = isolatedPathResult ? 0.14 : ringView ? 0.12 : 0.024;
-      const maxZoom = isolatedPathResult || ringView ? 1.05 : undefined;
+      const pad = edgeTopologyLayout || isolatedPathResult ? 0.14 : ringView ? 0.12 : 0.024;
+      const maxZoom = edgeTopologyLayout || isolatedPathResult || ringView ? 1.05 : undefined;
       rfInstance.fitView({ padding: pad, maxZoom, duration: 420 });
     }, 55);
     return () => window.clearTimeout(timer);
-  }, [rfInstance, ringView, isolatedPathResult, effectiveSala]);
+  }, [rfInstance, ringView, isolatedPathResult, edgeTopologyLayout, effectiveSala]);
 
   const handleToggleIncidents = useCallback(
     (rect: DOMRect) => {
@@ -849,6 +993,43 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     handleSelectRing(nextRing.ringId);
   }, [rings, activeRing, handleSelectRing]);
 
+  const handleClickSwitchesCounter = useCallback(() => {
+    closePopover();
+    setIsolatedPathTargetId(null);
+    setEdgeTopologyNodeId(null);
+    setActiveRing(null);
+    const problemIds = parsed.nodes
+      .filter((n) => {
+        const st = telemetry.byNodeId[n.node_id]?.status;
+        return st === 'down' || st === 'warning';
+      })
+      .map((n) => n.node_id);
+
+    if (problemIds.length === 0) {
+      setFocusedNodeId(null);
+      setLocatedNodeId(null);
+      rfInstance?.fitView({ padding: 0.024, duration: 400 });
+      return;
+    }
+
+    setFocusedNodeId(null);
+    setLocatedNodeId(problemIds.length === 1 ? problemIds[0] : null);
+    window.setTimeout(() => focusNodesByIds(problemIds), 50);
+  }, [closePopover, parsed.nodes, telemetry.byNodeId, rfInstance, focusNodesByIds]);
+
+  const handleLocateNodeOnly = useCallback(
+    (nodeId: string) => {
+      closePopover();
+      setIsolatedPathTargetId(null);
+      setEdgeTopologyNodeId(null);
+      setActiveRing(null);
+      setFocusedNodeId(null);
+      setLocatedNodeId(nodeId);
+      window.setTimeout(() => focusNodesByIds([nodeId]), 50);
+    },
+    [closePopover, focusNodesByIds]
+  );
+
   const handleClickL1Counter = useCallback(() => {
     setVisualLayer((prev) => (prev === 'l1' ? 'operation' : 'l1'));
   }, []);
@@ -857,8 +1038,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     (nodeId: string) => {
       closePopover();
       setIsolatedPathTargetId(null);
+      setEdgeTopologyNodeId(null);
       setActiveRing(null);
       setSearchQuery('');
+      setLocatedNodeId(null);
       setFocusedNodeId(nodeId);
       window.setTimeout(() => focusNodesByIds([nodeId]), 50);
     },
@@ -868,9 +1051,11 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const handleSelectSearchEdgeDevice = useCallback(
     (parentNodeId: string, deviceName: string) => {
       setIsolatedPathTargetId(null);
+      setEdgeTopologyNodeId(null);
       setActiveRing(null);
       setSearchQuery('');
-      setFocusedNodeId(parentNodeId);
+      setFocusedNodeId(null);
+      setLocatedNodeId(parentNodeId);
       setInitialEdgeDeviceFilter(deviceName);
       window.setTimeout(() => {
         focusNodesByIds([parentNodeId]);
@@ -1055,11 +1240,14 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       buildBreadcrumbItems({
         salaTrail,
         activeSala: effectiveSala,
-        activeRing: isolatedPathResult ? null : activeRing,
-        focusedNodeLabel: isolatedPathResult ? null : focusedNodeLabel,
+        activeRing: isolatedPathResult || edgeTopologyLayout ? null : activeRing,
+        focusedNodeLabel: isolatedPathResult || edgeTopologyLayout ? null : focusedNodeLabel,
         isolatedPathLabel: isolatedPathResult ? isolatedPathResult.targetLabel : null,
+        edgeTopologyLabel: edgeTopologyLayout
+          ? edgeTopologyLayout.parentNode.label || edgeTopologyLayout.parentNode.hostname
+          : null,
       }),
-    [salaTrail, effectiveSala, activeRing, focusedNodeLabel, isolatedPathResult]
+    [salaTrail, effectiveSala, activeRing, focusedNodeLabel, isolatedPathResult, edgeTopologyLayout]
   );
 
   const handleBreadcrumbClick = useCallback(
@@ -1068,8 +1256,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       if (item.kind === 'sala') {
         if (item.value.toLowerCase() === effectiveSala.toLowerCase()) {
           setIsolatedPathTargetId(null);
+          setEdgeTopologyNodeId(null);
           setActiveRing(null);
           setFocusedNodeId(null);
+          setLocatedNodeId(null);
           if (rfInstance) {
             window.requestAnimationFrame(() => rfInstance.fitView({ padding: 0.024, duration: 400 }));
           }
@@ -1080,7 +1270,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       }
       if (item.kind === 'ring') {
         setIsolatedPathTargetId(null);
+        setEdgeTopologyNodeId(null);
         setFocusedNodeId(null);
+        setLocatedNodeId(null);
         setActiveRing(item.value);
       }
     },
@@ -1108,10 +1300,13 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         isEdgeDevicesSummaryOpen={activePopover?.id === 'header-edge-devices'}
         onSelectLayer={setVisualLayer}
         onSelectRing={handleSelectRing}
-        onClearFocus={() => setFocusedNodeId(null)}
+        onClearFocus={() => {
+          setFocusedNodeId(null);
+          setLocatedNodeId(null);
+        }}
         onToggleIncidents={handleToggleIncidents}
         onToggleEdgeDevicesSummary={handleToggleEdgeDevicesSummary}
-        onClickSwitchesCounter={handleToggleIncidents}
+        onClickSwitchesCounter={handleClickSwitchesCounter}
         onClickOpenRingsCounter={handleClickOpenRingsCounter}
         onClickL1Counter={handleClickL1Counter}
         onSearchChange={handleSearchChange}
@@ -1124,7 +1319,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       />
 
       {/* Faixa Contextual dedicada acima do canvas (nunca sobrepõe o CORE-01 nem nós do topo) */}
-      {focusedNode && !isolatedPathResult && !ringView && canIsolateSelected && (
+      {focusedNode && !isolatedPathResult && !edgeTopologyLayout && !ringView && (canIsolateSelected || (edgeDeviceCountsByNode[focusedNode.node_id]?.total ?? 0) > 0) && (
         <div
           role="toolbar"
           aria-label="Ações do equipamento selecionado"
@@ -1171,38 +1366,73 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           <span style={{ width: 1, height: 16, background: tokens.surfaceBorder }} />
 
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              onClick={() => handleIsolatePath(focusedNode.node_id)}
-              className={css`
-                display: inline-flex;
-                align-items: center;
-                gap: 5px;
-                height: 26px;
-                padding: 0 10px;
-                border-radius: 6px;
-                font-size: 11.5px;
-                font-weight: 700;
-                cursor: pointer;
-                border: 1px solid ${tokens.valeAccent};
-                background: ${tokens.valeAccent};
-                color: #ffffff;
-                transition: background 120ms ease, border-color 120ms ease;
+            {canIsolateSelected && (
+              <button
+                type="button"
+                onClick={() => handleIsolatePath(focusedNode.node_id)}
+                className={css`
+                  display: inline-flex;
+                  align-items: center;
+                  gap: 5px;
+                  height: 26px;
+                  padding: 0 10px;
+                  border-radius: 6px;
+                  font-size: 11.5px;
+                  font-weight: 700;
+                  cursor: pointer;
+                  border: 1px solid ${tokens.valeAccent};
+                  background: ${tokens.valeAccent};
+                  color: #ffffff;
+                  transition: background 120ms ease, border-color 120ms ease;
 
-                &:hover {
-                  background: ${tokens.valeAccentHover};
-                  border-color: ${tokens.valeAccentHover};
-                }
-              `}
-            >
-              <RouteIcon size={13} color="#ffffff" />
-              <span>Isolar caminho</span>
-            </button>
+                  &:hover {
+                    background: ${tokens.valeAccentHover};
+                    border-color: ${tokens.valeAccentHover};
+                  }
+                `}
+              >
+                <RouteIcon size={13} color="#ffffff" />
+                <span>Isolar caminho</span>
+              </button>
+            )}
+
+            {(edgeDeviceCountsByNode[focusedNode.node_id]?.total ?? 0) > 0 && (
+              <button
+                type="button"
+                onClick={() => handleOpenEdgeTopology(focusedNode.node_id)}
+                className={css`
+                  display: inline-flex;
+                  align-items: center;
+                  gap: 5px;
+                  height: 26px;
+                  padding: 0 10px;
+                  border-radius: 6px;
+                  font-size: 11.5px;
+                  font-weight: 700;
+                  cursor: pointer;
+                  border: 1px solid ${tokens.surfaceBorderStrong};
+                  background: ${tokens.surfaceBg};
+                  color: ${tokens.textPrimary};
+                  transition: border-color 120ms ease, color 120ms ease;
+
+                  &:hover {
+                    border-color: ${tokens.valeAccent};
+                    color: ${tokens.valeAccent};
+                  }
+                `}
+              >
+                <PlugIcon size={13} />
+                <span>Ver borda ({edgeDeviceCountsByNode[focusedNode.node_id]?.total})</span>
+              </button>
+            )}
           </div>
 
           <button
             type="button"
-            onClick={() => setFocusedNodeId(null)}
+            onClick={() => {
+              setFocusedNodeId(null);
+              setLocatedNodeId(null);
+            }}
             title="Limpar seleção (Esc)"
             aria-label="Limpar seleção"
             className={css`
@@ -1226,6 +1456,85 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
             `}
           >
             <CloseIcon size={13} />
+          </button>
+        </div>
+      )}
+
+      {edgeTopologyLayout && (
+        <div
+          role="status"
+          aria-label="Topologia de dispositivos de borda ativa"
+          className={css`
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding: 6px 12px;
+            background: ${tokens.surfaceElevated};
+            border-bottom: 1.5px solid ${tokens.valeAccent};
+            color: ${tokens.textPrimary};
+            font-size: 12px;
+            z-index: 25;
+          `}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+            <PlugIcon size={14} color={tokens.valeAccent} />
+            <span>
+              Topologia de Borda:{' '}
+              <strong>{edgeTopologyLayout.parentNode.label || edgeTopologyLayout.parentNode.hostname}</strong>
+            </span>
+          </span>
+
+          <span style={{ color: tokens.textSecondary, fontSize: 11.5, fontWeight: 600 }}>
+            · {edgeTopologyLayout.totalCount} ativo(s) · {edgeTopologyLayout.okCount} OK
+            {edgeTopologyLayout.downCount > 0 ? (
+              <span style={{ color: tokens.critical, fontWeight: 700 }}>
+                {' '}
+                · {edgeTopologyLayout.downCount} Fora
+              </span>
+            ) : null}
+            {edgeTopologyLayout.mismatchCount > 0 ? (
+              <span style={{ color: tokens.critical, fontWeight: 700 }}>
+                {' '}
+                · {edgeTopologyLayout.mismatchCount} 100M Half
+              </span>
+            ) : null}
+            {edgeTopologyLayout.cableMovedCount > 0 ? (
+              <span style={{ color: tokens.warning, fontWeight: 700 }}>
+                {' '}
+                · {edgeTopologyLayout.cableMovedCount} Cabo movido?
+              </span>
+            ) : null}
+          </span>
+
+          <button
+            type="button"
+            onClick={handleExitIsolatedPath}
+            className={css`
+              display: inline-flex;
+              align-items: center;
+              gap: 5px;
+              height: 26px;
+              padding: 0 10px;
+              border-radius: 6px;
+              font-size: 11.5px;
+              font-weight: 700;
+              cursor: pointer;
+              border: 1px solid ${tokens.surfaceBorderStrong};
+              background: ${tokens.surfaceBg};
+              color: ${tokens.textPrimary};
+              transition: border-color 120ms ease, color 120ms ease;
+
+              &:hover {
+                border-color: ${tokens.valeAccent};
+                color: ${tokens.valeAccent};
+              }
+            `}
+          >
+            <ArrowLeftIcon size={13} />
+            <span>Voltar ao mapa</span>
           </button>
         </div>
       )}
@@ -1427,10 +1736,13 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         tokens={tokens}
         onSelectIncident={handleSelectIncident}
         onFocusNode={(nodeId) => {
+          setLocatedNodeId(null);
           setFocusedNodeId(nodeId);
           focusNodesByIds([nodeId]);
         }}
+        onLocateNodeOnly={handleLocateNodeOnly}
         onIsolatePath={handleIsolatePath}
+        onOpenEdgeTopology={handleOpenEdgeTopology}
         canIsolateNode={canIsolateNode}
         onDrillToSala={handleDrillToSala}
         initialEdgeDeviceFilter={initialEdgeDeviceFilter}
@@ -1459,13 +1771,15 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
               inst.fitView({ padding: 0.024 });
             }}
             onNodeClick={(_, node) => {
-              if (node.type === 'switchNode') {
+              if (node.type === 'switchNode' && !edgeTopologyLayout) {
+                setLocatedNodeId(null);
                 setFocusedNodeId((prev) => (prev === node.id ? null : node.id));
               }
             }}
             onMoveStart={closePreviewOnViewportMove}
             onPaneClick={() => {
               setFocusedNodeId(null);
+              setLocatedNodeId(null);
               closePopover();
             }}
             minZoom={0.18}
