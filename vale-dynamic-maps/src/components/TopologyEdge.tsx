@@ -149,6 +149,10 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
       strokeColor = tokens.nodata;
       strokeDasharray = '3 4';
       edgeOpacity = 0.5;
+    } else if (isHighlighted && telemetry?.hasL1Error) {
+      strokeColor = telemetry.isHalfDuplex ? tokens.critical : tokens.warning;
+      strokeWidth = 3.2;
+      edgeOpacity = 1;
     } else {
       strokeColor = isHighlighted ? tokens.accent : neutralCableColor;
     }

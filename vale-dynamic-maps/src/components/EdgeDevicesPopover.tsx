@@ -7,6 +7,7 @@ import { FloatingPopover } from './FloatingPopover';
 import { PopoverMode } from './PopoverContext';
 import {
   AlertTriangleIcon,
+  BranchIcon,
   CheckCircleIcon,
   CloseIcon,
   EdgeDeviceIcon,
@@ -30,6 +31,7 @@ interface EdgeDevicesPopoverProps {
   initialQuery?: string;
   showParentSwitch?: boolean;
   onSelectParentNode?: (nodeId: string) => void;
+  onOpenEdgeTopology?: () => void;
   onClose: () => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
@@ -53,6 +55,7 @@ export const EdgeDevicesPopover: React.FC<EdgeDevicesPopoverProps> = ({
   initialQuery = '',
   showParentSwitch = false,
   onSelectParentNode,
+  onOpenEdgeTopology,
   onClose,
   onMouseEnter,
   onMouseLeave,
@@ -230,54 +233,87 @@ export const EdgeDevicesPopover: React.FC<EdgeDevicesPopoverProps> = ({
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >
-      {/* Busca interna quando houver vários dispositivos */}
-      {(devices.length >= 5 || localQuery.length > 0 || showParentSwitch) && (
-        <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-          <SearchIcon
-            size={12}
-            color={tokens.textMuted}
-            style={{ position: 'absolute', left: 7, pointerEvents: 'none' }}
-          />
-          <input
-            type="text"
-            value={localQuery}
-            onChange={(e) => setLocalQuery(e.target.value)}
-            onKeyDown={(e) => e.stopPropagation()}
-            placeholder="Filtrar nome, IP, porta..."
-            aria-label="Filtrar dispositivos de borda"
-            style={{
-              width: '100%',
-              height: 24,
-              padding: localQuery ? '0 22px 0 24px' : '0 8px 0 24px',
-              borderRadius: 5,
-              fontSize: 11,
-              border: `1px solid ${localQuery ? tokens.valeAccent : tokens.surfaceBorderStrong}`,
-              background: tokens.surfaceBg,
-              color: tokens.textPrimary,
-              outline: 'none',
-            }}
-          />
-          {localQuery && (
+      {/* Barra sempre visível: Pesquisa rápida da borda + Botão para abrir Mini-Topologia do Switch */}
+      {devices.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ position: 'relative', flex: 1, display: 'flex', alignItems: 'center' }}>
+            <SearchIcon
+              size={12}
+              color={tokens.textMuted}
+              style={{ position: 'absolute', left: 7, pointerEvents: 'none' }}
+            />
+            <input
+              type="text"
+              value={localQuery}
+              onChange={(e) => setLocalQuery(e.target.value)}
+              onKeyDown={(e) => e.stopPropagation()}
+              placeholder="Filtrar nome, IP, porta..."
+              aria-label="Filtrar dispositivos de borda"
+              style={{
+                width: '100%',
+                height: 25,
+                padding: localQuery ? '0 22px 0 24px' : '0 8px 0 24px',
+                borderRadius: 5,
+                fontSize: 11,
+                border: `1px solid ${localQuery ? tokens.valeAccent : tokens.surfaceBorderStrong}`,
+                background: tokens.surfaceBg,
+                color: tokens.textPrimary,
+                outline: 'none',
+              }}
+            />
+            {localQuery && (
+              <button
+                type="button"
+                onClick={() => setLocalQuery('')}
+                aria-label="Limpar filtro de borda"
+                style={{
+                  position: 'absolute',
+                  right: 4,
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  width: 16,
+                  height: 16,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: tokens.textMuted,
+                  cursor: 'pointer',
+                }}
+              >
+                <CloseIcon size={11} />
+              </button>
+            )}
+          </div>
+
+          {onOpenEdgeTopology && (
             <button
               type="button"
-              onClick={() => setLocalQuery('')}
-              aria-label="Limpar filtro de borda"
+              onClick={() => {
+                onClose();
+                onOpenEdgeTopology();
+              }}
+              title="Abrir mini-topologia em estrela deste switch com seus dispositivos de borda"
+              aria-label="Ver topologia de borda"
               style={{
-                position: 'absolute',
-                right: 4,
-                background: 'transparent',
-                border: 'none',
-                padding: 0,
-                width: 16,
-                height: 16,
                 display: 'inline-flex',
                 alignItems: 'center',
-                justifyContent: 'center',
-                color: tokens.textMuted,
+                gap: 4,
+                height: 25,
+                padding: '0 8px',
+                borderRadius: 5,
+                fontSize: 10.5,
+                fontWeight: 700,
+                background: tokens.chipActiveBg,
+                border: `1px solid ${tokens.chipActiveBorder}`,
+                color: tokens.valeAccent,
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
               }}
             >
-              <CloseIcon size={11} />
+              <BranchIcon size={11} />
+              <span>Mini-topologia</span>
             </button>
           )}
         </div>

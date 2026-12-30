@@ -60,11 +60,13 @@ interface HeaderStripProps {
   isFullscreen: boolean;
   isIncidentsOpen: boolean;
   isEdgeDevicesSummaryOpen?: boolean;
+  isProblemsFilterActive?: boolean;
   onSelectLayer: (layer: VisualLayer) => void;
   onSelectRing: (ringId: string | null) => void;
   onClearFocus: () => void;
   onToggleIncidents: (anchorRect: DOMRect) => void;
   onToggleEdgeDevicesSummary?: (anchorRect: DOMRect) => void;
+  onToggleProblemsFilter?: () => void;
   onClickOpenRingsCounter?: () => void;
   onSearchChange: (q: string) => void;
   onSearchSubmit?: () => void;
@@ -79,7 +81,6 @@ const LAYER_OPTIONS: Array<{ id: VisualLayer; label: string }> = [
   { id: 'operation', label: 'Operação' },
   { id: 'media', label: 'Mídia Física' },
   { id: 'traffic', label: 'Tráfego' },
-  { id: 'l1', label: 'Saúde L1' },
 ];
 
 function formatClock(ms: number | undefined): { label: string; isStale: boolean } {
@@ -109,11 +110,13 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
   isFullscreen,
   isIncidentsOpen,
   isEdgeDevicesSummaryOpen = false,
+  isProblemsFilterActive = false,
   onSelectLayer,
   onSelectRing,
   onClearFocus,
   onToggleIncidents,
   onToggleEdgeDevicesSummary,
+  onToggleProblemsFilter,
   onClickOpenRingsCounter,
   onSearchChange,
   onSearchSubmit,
@@ -186,10 +189,26 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
   const leftClusterClass = css`
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+  `;
+
+  const topSummaryClusterClass = css`
+    display: flex;
+    align-items: center;
+    gap: 5px;
     min-width: 0;
     flex: 1 1 auto;
-    overflow: hidden;
+    justify-content: center;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
   `;
 
   const breadcrumbNavClass = css`
@@ -382,21 +401,25 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 6px;
-    border-radius: 5px;
-    border: 1px solid ${active ? tokens.chipActiveBorder : 'transparent'};
-    background: ${active ? tokens.chipActiveBg : 'transparent'};
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid ${active ? toneColor ?? tokens.valeAccent : tokens.chipBorder};
+    background: ${active
+      ? `color-mix(in srgb, ${toneColor ?? tokens.valeAccent} 15%, ${tokens.surfaceElevated})`
+      : tokens.surfaceElevated};
     color: ${toneColor ?? tokens.textSecondary};
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 
     &:hover {
       background: ${tokens.chipBg};
-      border-color: ${tokens.chipBorder};
+      border-color: ${toneColor ?? tokens.valeAccent};
       color: ${toneColor ?? tokens.textPrimary};
     }
   `;
@@ -541,25 +564,6 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
     }
   `;
 
-  const statusBarClass = css`
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-shrink: 0;
-    white-space: nowrap;
-    font-size: 11.5px;
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    color: ${tokens.textSecondary};
-  `;
-
-  const statusDividerClass = css`
-    width: 1px;
-    height: 13px;
-    background: ${tokens.surfaceBorderStrong};
-    opacity: 0.6;
-  `;
-
   return (
     <div className={wrapperClass}>
       <div className={mainBarClass}>
@@ -599,7 +603,86 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
           </span>
         </div>
 
-        {/* Centro: Camada visual + busca compacta */}
+        {/* Resumo Operacional Clicável no Topo (Unifica Switches Fora/Alerta + Saúde L1, Anéis e Borda) */}
+        <div className={topSummaryClusterClass} aria-label="Resumo operacional">
+          <button
+            type="button"
+            aria-pressed={isProblemsFilterActive}
+            className={statusCounterBtnClass(
+              isProblemsFilterActive,
+              isProblemsFilterActive
+                ? stats.switchesDown > 0
+                  ? tokens.critical
+                  : tokens.warning
+                : undefined
+            )}
+            onClick={() => onToggleProblemsFilter?.()}
+            title={
+              isProblemsFilterActive
+                ? 'Limpar filtro de problemas (voltar à visão normal)'
+                : 'Destacar switches fora, alertas e erros físicos L1 (CRC / Half-Duplex)'
+            }
+          >
+            <span>Switches</span>
+            <strong style={{ color: tokens.textPrimary }}>
+              {stats.switchesOk}/{stats.switchesTotal}
+            </strong>
+            {stats.switchesDown > 0 && (
+              <span style={{ color: tokens.critical, fontWeight: 700 }}>· {stats.switchesDown} Fora</span>
+            )}
+            {stats.switchesWarning > 0 && (
+              <span style={{ color: tokens.warning, fontWeight: 700 }}>· {stats.switchesWarning} Alerta</span>
+            )}
+            {stats.l1Errors > 0 && (
+              <span style={{ color: tokens.warning, fontWeight: 700 }}>· {stats.l1Errors} L1</span>
+            )}
+            {stats.switchesNoData > 0 && (
+              <span style={{ color: tokens.nodata }}>· {stats.switchesNoData} N/D</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={statusCounterBtnClass(false)}
+            onClick={() => onClickOpenRingsCounter?.()}
+            title={
+              stats.ringsOpen > 0
+                ? 'Ir para o próximo anel aberto'
+                : 'Todos os anéis redundantes estão fechados'
+            }
+          >
+            <span>Anéis</span>
+            <strong
+              style={{
+                color: stats.ringsOpen > 0 ? tokens.critical : tokens.textPrimary,
+              }}
+            >
+              {stats.ringsOpen > 0
+                ? `${stats.ringsOpen}/${stats.ringsTotal} aberto(s)`
+                : `${stats.ringsTotal} OK`}
+            </strong>
+          </button>
+
+          <button
+            ref={edgeSummaryBtnRef}
+            type="button"
+            data-vale-popover-trigger="header-edge-devices"
+            className={statusCounterBtnClass(isEdgeDevicesSummaryOpen)}
+            onClick={() => {
+              if (edgeSummaryBtnRef.current) {
+                onToggleEdgeDevicesSummary?.(edgeSummaryBtnRef.current.getBoundingClientRect());
+              }
+            }}
+            title="Abrir resumo global de dispositivos de borda da sala"
+          >
+            <span>Borda</span>
+            <strong style={{ color: tokens.textPrimary }}>
+              {stats.edgeDevicesOk}/{stats.edgeDevicesTotal}
+            </strong>
+          </button>
+        </div>
+
+        {/* Camada visual (Operação | Mídia Física | Tráfego) + busca compacta */}
         <div className={centerClusterClass}>
           <div className={segmentedWrapClass} role="tablist" aria-label="Camadas visuais">
             {LAYER_OPTIONS.map((layer) => (
@@ -611,23 +694,7 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
                 className={segmentBtnClass(visualLayer === layer.id)}
                 onClick={() => onSelectLayer(layer.id)}
               >
-                <span>{layer.label}</span>
-                {layer.id === 'l1' && stats.l1Errors > 0 && (
-                  <span
-                    style={{
-                      marginLeft: 5,
-                      padding: '0 5px',
-                      borderRadius: 999,
-                      fontSize: 10,
-                      fontWeight: 800,
-                      color: tokens.warning,
-                      background: `color-mix(in srgb, ${tokens.warning} 16%, transparent)`,
-                      border: `1px solid color-mix(in srgb, ${tokens.warning} 45%, transparent)`,
-                    }}
-                  >
-                    {stats.l1Errors}
-                  </span>
-                )}
+                {layer.label}
               </button>
             ))}
           </div>
@@ -869,6 +936,19 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
             </button>
           ))}
 
+          {isProblemsFilterActive && (
+            <button
+              type="button"
+              className={scopeTabBtnClass(true, tokens.warning)}
+              onClick={() => onToggleProblemsFilter?.()}
+              title="Limpar filtro de switches fora, alertas e erros L1"
+            >
+              <AlertTriangleIcon size={11} />
+              <span>Filtro: Problemas / L1</span>
+              <CloseIcon size={10} />
+            </button>
+          )}
+
           {focusedNodeLabel && (
             <button
               type="button"
@@ -881,68 +961,6 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
               <CloseIcon size={10} />
             </button>
           )}
-        </div>
-
-        <div className={statusBarClass} aria-label="Resumo operacional">
-          <span>
-            Switches{' '}
-            <strong style={{ color: tokens.textPrimary }}>
-              {stats.switchesOk}/{stats.switchesTotal}
-            </strong>
-            {stats.switchesDown > 0 && (
-              <span style={{ color: tokens.critical, fontWeight: 700 }}> · {stats.switchesDown} Fora</span>
-            )}
-            {stats.switchesWarning > 0 && (
-              <span style={{ color: tokens.warning, fontWeight: 700 }}> · {stats.switchesWarning} Alerta</span>
-            )}
-            {stats.switchesNoData > 0 && (
-              <span style={{ color: tokens.nodata }}> · {stats.switchesNoData} N/D</span>
-            )}
-          </span>
-
-          <span className={statusDividerClass} />
-
-          <button
-            type="button"
-            className={statusCounterBtnClass(false)}
-            onClick={() => onClickOpenRingsCounter?.()}
-            title={
-              stats.ringsOpen > 0
-                ? 'Ir para o próximo anel aberto'
-                : 'Todos os anéis redundantes estão fechados'
-            }
-          >
-            <span>Anéis</span>
-            <strong
-              style={{
-                color: stats.ringsOpen > 0 ? tokens.critical : tokens.textPrimary,
-              }}
-            >
-              {stats.ringsOpen > 0
-                ? `${stats.ringsOpen}/${stats.ringsTotal} aberto(s)`
-                : `${stats.ringsTotal} OK`}
-            </strong>
-          </button>
-
-          <span className={statusDividerClass} />
-
-          <button
-            ref={edgeSummaryBtnRef}
-            type="button"
-            data-vale-popover-trigger="header-edge-devices"
-            className={statusCounterBtnClass(isEdgeDevicesSummaryOpen)}
-            onClick={() => {
-              if (edgeSummaryBtnRef.current) {
-                onToggleEdgeDevicesSummary?.(edgeSummaryBtnRef.current.getBoundingClientRect());
-              }
-            }}
-            title="Abrir resumo global de dispositivos de borda da sala"
-          >
-            <span>Borda</span>
-            <strong style={{ color: tokens.textPrimary }}>
-              {stats.edgeDevicesOk}/{stats.edgeDevicesTotal}
-            </strong>
-          </button>
         </div>
       </div>
     </div>

@@ -338,8 +338,29 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
       'DEV-3': { status: 'down', cableMovedSuspected: true },
     };
 
-    // 1) EdgeDevicesPopover exibe 100M Half Mismatch, 10M Legado, Cabo movido? e filtra corretamente
+    // 1) EdgeDevicesPopover exibe sempre a barra de pesquisa (mesmo com poucos ativos), 100M Half Mismatch, 10M Legado, Cabo movido?, filtra e abre mini-topologia
+    const onOpenEdgeTopology = jest.fn();
     const { unmount } = render(
+      <EdgeDevicesPopover
+        id="node-devices:A02-SW05"
+        open
+        mode="pinned"
+        anchorRect={makeRect()}
+        title="Dispositivos de Borda — A02-SW05"
+        devices={[devices[0]]}
+        byDeviceId={byDeviceId}
+        tokens={DARK_TOKENS}
+        onOpenEdgeTopology={onOpenEdgeTopology}
+        onClose={jest.fn()}
+      />
+    );
+    // Com apenas 1 ativo de borda, a barra de pesquisa continua visível!
+    expect(screen.getByLabelText('Filtrar dispositivos de borda')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ver topologia de borda' }));
+    expect(onOpenEdgeTopology).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const { unmount: unmountFull } = render(
       <EdgeDevicesPopover
         id="node-devices:A02-SW05"
         open
@@ -359,13 +380,13 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
     fireEvent.click(screen.getByRole('button', { name: '100M Half (1)' }));
     expect(screen.getByText('PLC-BRITADOR-01')).toBeTruthy();
     expect(screen.queryByText('RELE-LEGADO-01')).toBeNull();
-    unmount();
+    unmountFull();
 
-    // 2) HeaderStrip: Ctrl+K foca busca, dropdown lista borda, Saúde L1 exibe badge de contagem e contadores clicáveis funcionam
+    // 2) HeaderStrip: sem aba Saúde L1; resumo clicável no topo (Switches + L1 unificado, Anéis e Borda) e Ctrl+K na borda
     const onSelectSearchEdgeDevice = jest.fn();
     const onToggleEdgeDevicesSummary = jest.fn();
+    const onToggleProblemsFilter = jest.fn();
     const onClickOpenRingsCounter = jest.fn();
-    const onSelectLayer = jest.fn();
     const detailed = searchTopologyDetailed('BRITADOR', nodes, devices);
 
     render(
@@ -387,11 +408,12 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
         searchResults={detailed}
         isFullscreen={false}
         isIncidentsOpen={false}
-        onSelectLayer={onSelectLayer}
+        onSelectLayer={jest.fn()}
         onSelectRing={jest.fn()}
         onClearFocus={jest.fn()}
         onToggleIncidents={jest.fn()}
         onToggleEdgeDevicesSummary={onToggleEdgeDevicesSummary}
+        onToggleProblemsFilter={onToggleProblemsFilter}
         onClickOpenRingsCounter={onClickOpenRingsCounter}
         onSearchChange={jest.fn()}
         onSelectSearchEdgeDevice={onSelectSearchEdgeDevice}
@@ -401,6 +423,9 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
       />
     );
 
+    // Aba Saúde L1 removida das camadas visuais
+    expect(screen.queryByRole('tab', { name: /Saúde L1/i })).toBeNull();
+
     const searchInput = screen.getByLabelText('Buscar switch, IP ou dispositivo de borda');
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     expect(document.activeElement).toBe(searchInput);
@@ -409,15 +434,16 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
     fireEvent.click(screen.getByRole('option', { name: /PLC-BRITADOR-01/i }));
     expect(onSelectSearchEdgeDevice).toHaveBeenCalledWith('A02-SW05', 'PLC-BRITADOR-01');
 
+    // Resumo clicável no topo (Switches + L1 unificado, Anéis e Borda)
+    fireEvent.click(
+      screen.getByTitle('Destacar switches fora, alertas e erros físicos L1 (CRC / Half-Duplex)')
+    );
+    expect(onToggleProblemsFilter).toHaveBeenCalledTimes(1);
+
     fireEvent.click(screen.getByTitle('Abrir resumo global de dispositivos de borda da sala'));
     expect(onToggleEdgeDevicesSummary).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByTitle('Ir para o próximo anel aberto'));
     expect(onClickOpenRingsCounter).toHaveBeenCalledTimes(1);
-
-    // Saúde L1 unificado com contador de erros L1 na própria aba (sem duplicar "Erros L1" na sub-barra)
-    expect(screen.queryByText(/Erros L1:/i)).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: /Saúde L1/i }));
-    expect(onSelectLayer).toHaveBeenCalledWith('l1');
   });
 });

@@ -25,7 +25,6 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
           { value: 'operation', label: 'Operação (Cinza neutro + Alarmes)' },
           { value: 'media', label: 'Mídia Física' },
           { value: 'traffic', label: 'Tráfego' },
-          { value: 'l1', label: 'Saúde L1' },
         ],
       },
     })

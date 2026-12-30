@@ -293,3 +293,24 @@ export const MapIcon: React.FC<IconProps> = ({ size = 14, color, className, styl
     <line x1="15" y1="6" x2="15" y2="21" />
   </svg>
 );
+
+export const CopyIcon: React.FC<IconProps> = ({ size = 14, color, className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <rect x="9" y="9" width="13" height="13" rx="2" />
+    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+  </svg>
+);
+
+export const ChartLineIcon: React.FC<IconProps> = ({ size = 14, color, className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path d="M3 3v18h18" />
+    <path d="m7 15 4-4 3 3 5-6" />
+  </svg>
+);
+
+export const SidebarPanelIcon: React.FC<IconProps> = ({ size = 14, color, className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <rect x="3" y="3" width="18" height="18" rx="2" />
+    <line x1="15" y1="3" x2="15" y2="21" />
+  </svg>
+);

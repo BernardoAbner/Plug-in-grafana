@@ -1,0 +1,295 @@
+import React, { memo } from 'react';
+import { BaseEdge, Edge, EdgeLabelRenderer, EdgeProps, Handle, Node, NodeProps, Position } from '@xyflow/react';
+import { css } from '@emotion/css';
+import { EdgeDevice, EdgeDeviceTelemetry } from '../types';
+import { TopologyThemeTokens } from '../theme/tokens';
+import { EDGE_DEVICE_NODE_HEIGHT, EDGE_DEVICE_NODE_WIDTH } from '../utils/edgeDevicesLayout';
+import { classifyEdgeDeviceDuplex } from '../utils/searchMatcher';
+import {
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  EdgeDeviceIcon,
+  HelpCircleIcon,
+  XCircleIcon,
+} from './icons/TopologyIcons';
+
+export interface EdgeDeviceNodeData extends Record<string, unknown> {
+  device: EdgeDevice;
+  telemetry?: EdgeDeviceTelemetry;
+  tokens: TopologyThemeTokens;
+}
+
+export type EdgeDeviceFlowNode = Node<EdgeDeviceNodeData, 'edgeDeviceNode'>;
+
+const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+
+const EdgeDeviceNodeComponent: React.FC<NodeProps<EdgeDeviceFlowNode>> = ({ data }) => {
+  const { device, telemetry, tokens } = data;
+  const status = telemetry?.status ?? 'nodata';
+  const dupClass = classifyEdgeDeviceDuplex(device.speed_mbps, device.duplex);
+  const isMismatch = dupClass === 'duplex_mismatch';
+  const isLegacy10m = dupClass === 'legacy_10m_half' || dupClass === 'legacy_10m_full';
+  const isCableMoved = Boolean(telemetry?.cableMovedSuspected);
+
+  const isCritical = status === 'down' || isMismatch;
+  const isWarning = !isCritical && (status === 'warning' || isCableMoved);
+
+  let borderStyle = `1.5px solid ${tokens.nodeBorder}`;
+  let accentColor = tokens.nodeIcon;
+  let haloShadow = '';
+
+  if (isCritical) {
+    borderStyle = `2px solid ${tokens.criticalBorder}`;
+    accentColor = tokens.critical;
+    if (tokens.criticalHalo !== 'none') {
+      haloShadow = `${tokens.criticalHalo}, `;
+    }
+  } else if (isWarning) {
+    borderStyle = `2px solid ${tokens.warningBorder}`;
+    accentColor = tokens.warning;
+    if (tokens.warningHalo !== 'none') {
+      haloShadow = `${tokens.warningHalo}, `;
+    }
+  } else if (status === 'nodata') {
+    borderStyle = `1.5px dashed ${tokens.nodata}`;
+    accentColor = tokens.nodata;
+  } else if (status === 'up') {
+    accentColor = tokens.ok;
+  }
+
+  const cardClass = css`
+    width: ${EDGE_DEVICE_NODE_WIDTH}px;
+    height: ${EDGE_DEVICE_NODE_HEIGHT}px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border-radius: 9px;
+    padding: 7px 10px 6px;
+    background: ${tokens.surfaceElevated};
+    border: ${borderStyle};
+    box-shadow: ${haloShadow}${tokens.nodeShadow};
+    color: ${tokens.textPrimary};
+    font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    user-select: none;
+  `;
+
+  const invisibleHandle: React.CSSProperties = {
+    width: 6,
+    height: 6,
+    opacity: 0,
+    pointerEvents: 'none',
+  };
+
+  const linkSpeedText = [
+    device.speed_mbps > 0 ? `${device.speed_mbps}M` : '',
+    device.duplex ? device.duplex : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div className={cardClass}>
+      <Handle type="target" id="top-t" position={Position.Top} style={invisibleHandle} />
+      <Handle type="target" id="bottom-t" position={Position.Bottom} style={invisibleHandle} />
+      <Handle type="target" id="left-t" position={Position.Left} style={invisibleHandle} />
+      <Handle type="target" id="right-t" position={Position.Right} style={invisibleHandle} />
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          {status === 'down' ? (
+            <XCircleIcon size={15} color={tokens.critical} />
+          ) : isWarning ? (
+            <AlertTriangleIcon size={15} color={tokens.warning} />
+          ) : status === 'up' ? (
+            <CheckCircleIcon size={15} color={accentColor} />
+          ) : (
+            <HelpCircleIcon size={15} color={tokens.nodata} />
+          )}
+          <div
+            style={{
+              fontSize: 13,
+              fontWeight: 800,
+              color: tokens.nodeHostname,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              flex: 1,
+            }}
+            title={device.name}
+          >
+            {device.name}
+          </div>
+        </div>
+
+        <div
+          style={{
+            fontSize: 11.5,
+            fontWeight: 600,
+            fontFamily: MONO_FONT,
+            color: tokens.nodeIp,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          {device.ip || 'sem IP'}
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 5,
+          paddingTop: 4,
+          borderTop: `1px solid ${tokens.surfaceBorder}`,
+        }}
+      >
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+            fontSize: 10,
+            fontWeight: 700,
+            color: tokens.textSecondary,
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+          }}
+        >
+          <EdgeDeviceIcon size={11} color={tokens.textMuted} />
+          <span>{device.device_type || 'Borda'}</span>
+        </span>
+
+        {isMismatch ? (
+          <span
+            style={{
+              fontSize: 9.5,
+              fontWeight: 800,
+              color: tokens.critical,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            100M Half · Mismatch
+          </span>
+        ) : isCableMoved ? (
+          <span
+            style={{
+              fontSize: 9.5,
+              fontWeight: 800,
+              color: tokens.warning,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Cabo movido?
+          </span>
+        ) : isLegacy10m ? (
+          <span
+            style={{
+              fontSize: 9.5,
+              fontWeight: 700,
+              color: tokens.textMuted,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {linkSpeedText || '10M'} · Legado
+          </span>
+        ) : (
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              fontFamily: MONO_FONT,
+              color: tokens.textMuted,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {linkSpeedText || 'OK'}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export const EdgeDeviceNode = memo(EdgeDeviceNodeComponent);
+
+export interface EdgeDeviceLinkData extends Record<string, unknown> {
+  svgPath: string;
+  labelX: number;
+  labelY: number;
+  portLabel: string;
+  status: 'up' | 'down' | 'warning' | 'nodata';
+  isMismatch: boolean;
+  isCableMoved: boolean;
+  tokens: TopologyThemeTokens;
+}
+
+export type EdgeDeviceFlowEdge = Edge<EdgeDeviceLinkData, 'edgeDeviceEdge'>;
+
+const EdgeDeviceLinkComponent: React.FC<EdgeProps<EdgeDeviceFlowEdge>> = ({ id, data }) => {
+  if (!data) {
+    return null;
+  }
+  const { svgPath, labelX, labelY, portLabel, status, isMismatch, isCableMoved, tokens } = data;
+  const isCrit = status === 'down' || isMismatch;
+  const isWarn = !isCrit && (status === 'warning' || isCableMoved);
+
+  const strokeColor = isCrit
+    ? tokens.critical
+    : isWarn
+    ? tokens.warning
+    : status === 'nodata'
+    ? tokens.nodata
+    : tokens.cableNeutral;
+
+  const pillBorder = isCrit
+    ? tokens.criticalBorder
+    : isWarn
+    ? tokens.warningBorder
+    : tokens.edgeBadgeBorder;
+
+  const pillText = isCrit ? tokens.critical : isWarn ? tokens.warning : tokens.edgeBadgeText;
+
+  return (
+    <>
+      <BaseEdge
+        id={id}
+        path={svgPath}
+        style={{
+          stroke: strokeColor,
+          strokeWidth: isCrit || isWarn ? 2.4 : 1.85,
+          strokeDasharray: status === 'down' ? '5 4' : status === 'nodata' ? '3 4' : undefined,
+        }}
+      />
+      <EdgeLabelRenderer>
+        <div
+          className="nodrag nopan"
+          style={{
+            position: 'absolute',
+            transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+            pointerEvents: 'none',
+            fontSize: 12,
+            fontWeight: 700,
+            fontFamily: MONO_FONT,
+            padding: '2px 7px',
+            borderRadius: 5,
+            background: tokens.edgeBadgeBg,
+            border: `1.5px solid ${pillBorder}`,
+            color: pillText,
+            boxShadow: tokens.edgeBadgeShadow,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {portLabel}
+        </div>
+      </EdgeLabelRenderer>
+    </>
+  );
+};
+
+export const EdgeDeviceLinkEdge = memo(EdgeDeviceLinkComponent);

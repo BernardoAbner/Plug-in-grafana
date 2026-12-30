@@ -29,6 +29,7 @@ import {
   RadioTowerIcon,
   RootCauseIcon,
   RouteIcon,
+  SidebarPanelIcon,
   SignalIcon,
   XCircleIcon,
 } from './icons/TopologyIcons';
@@ -47,6 +48,8 @@ interface TopologyPopoverHostProps {
   onFocusNode: (nodeId: string) => void;
   onLocateNodeOnly?: (nodeId: string) => void;
   onIsolatePath?: (nodeId: string) => void;
+  onOpenEdgeTopology?: (nodeId: string) => void;
+  onOpenSideDrawer?: (nodeId: string) => void;
   canIsolateNode?: (nodeId: string) => boolean;
   onDrillToSala: (targetSala: string) => void;
   initialEdgeDeviceFilter?: string;
@@ -115,6 +118,8 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
   onFocusNode,
   onLocateNodeOnly,
   onIsolatePath,
+  onOpenEdgeTopology,
+  onOpenSideDrawer,
   canIsolateNode,
   onDrillToSala,
   initialEdgeDeviceFilter = '',
@@ -590,6 +595,9 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
         byDeviceId={byDeviceId}
         tokens={tokens}
         initialQuery={initialEdgeDeviceFilter}
+        onOpenEdgeTopology={
+          onOpenEdgeTopology && devices.length > 0 ? () => onOpenEdgeTopology(nodeId) : undefined
+        }
         onClose={handleClose}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
@@ -727,25 +735,32 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
           <span style={{ fontSize: 13, color: tokens.textSecondary }}>
             Borda: <strong style={{ color: tokens.textPrimary, fontFamily: MONO_FONT, fontSize: 12.5 }}>{devCount}</strong> ativo(s)
           </span>
-          <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-            <button
-              type="button"
-              onClick={() => {
-                onFocusNode(nodeId);
-              }}
-              style={{
-                padding: '3px 7px',
-                borderRadius: 5,
-                fontSize: 10.5,
-                fontWeight: 700,
-                background: tokens.chipBg,
-                border: `1px solid ${tokens.chipBorder}`,
-                color: tokens.textPrimary,
-                cursor: 'pointer',
-              }}
-            >
-              Focar
-            </button>
+          <div style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            {onOpenSideDrawer && (
+              <button
+                type="button"
+                onClick={() => {
+                  closePopover();
+                  onOpenSideDrawer(nodeId);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '3px 7px',
+                  borderRadius: 5,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  background: tokens.valeAccent,
+                  border: `1px solid ${tokens.valeAccent}`,
+                  color: '#ffffff',
+                  cursor: 'pointer',
+                }}
+              >
+                <SidebarPanelIcon size={11} color="#ffffff" />
+                <span>Gráficos & OM</span>
+              </button>
+            )}
             {onIsolatePath && (!canIsolateNode || canIsolateNode(nodeId)) && (
               <button
                 type="button"
