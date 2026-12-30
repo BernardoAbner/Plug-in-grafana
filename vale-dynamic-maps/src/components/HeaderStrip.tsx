@@ -56,8 +56,6 @@ interface HeaderStripProps {
   onSelectRing: (ringId: string | null) => void;
   onClearFocus: () => void;
   onToggleIncidents: (anchorRect: DOMRect) => void;
-  onHoverIncidentsStart?: (anchorRect: DOMRect) => void;
-  onHoverIncidentsEnd?: () => void;
   onSearchChange: (q: string) => void;
   onSearchSubmit?: () => void;
   onToggleTheme: () => void;
@@ -101,8 +99,6 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
   onSelectRing,
   onClearFocus,
   onToggleIncidents,
-  onHoverIncidentsStart,
-  onHoverIncidentsEnd,
   onSearchChange,
   onSearchSubmit,
   onToggleTheme,
@@ -527,14 +523,6 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
             type="button"
             data-vale-popover-trigger="header-alerts"
             className={alertsBtnClass(stats.switchesDown > 0, stats.incidentCount > 0)}
-            onMouseEnter={() => {
-              if (alertsBtnRef.current) {
-                onHoverIncidentsStart?.(alertsBtnRef.current.getBoundingClientRect());
-              }
-            }}
-            onMouseLeave={() => {
-              onHoverIncidentsEnd?.();
-            }}
             onClick={() => {
               if (alertsBtnRef.current) {
                 onToggleIncidents(alertsBtnRef.current.getBoundingClientRect());

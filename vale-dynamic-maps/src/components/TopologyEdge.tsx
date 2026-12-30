@@ -63,7 +63,7 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
   data,
 }) => {
   const [hovered, setHovered] = useState(false);
-  const { openPreview, scheduleClosePreview, togglePin } = usePopoverActions();
+  const { togglePin } = usePopoverActions();
 
   const isHorizontalHandles =
     (sourcePosition === Position.Left || sourcePosition === Position.Right) &&
@@ -318,14 +318,8 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
         strokeWidth={16}
         style={{ cursor: 'pointer' }}
         data-vale-popover-trigger={edgePopoverId}
-        onMouseEnter={(e) => {
-          setHovered(true);
-          openPreview(edgePopoverId, makePointerAnchorRect(e.clientX, e.clientY));
-        }}
-        onMouseLeave={() => {
-          setHovered(false);
-          scheduleClosePreview(edgePopoverId);
-        }}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
         onClick={(e) => {
           e.stopPropagation();
           togglePin(edgePopoverId, makePointerAnchorRect(e.clientX, e.clientY));
@@ -351,14 +345,8 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
           <div
             className={`nodrag nopan ${pillClass}`}
             data-vale-popover-trigger={edgePopoverId}
-            onMouseEnter={(e) => {
-              setHovered(true);
-              openPreview(edgePopoverId, e.currentTarget.getBoundingClientRect());
-            }}
-            onMouseLeave={() => {
-              setHovered(false);
-              scheduleClosePreview(edgePopoverId);
-            }}
+            onMouseEnter={() => setHovered(true)}
+            onMouseLeave={() => setHovered(false)}
             onClick={(e) => {
               e.stopPropagation();
               togglePin(edgePopoverId, e.currentTarget.getBoundingClientRect());

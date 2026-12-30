@@ -131,8 +131,6 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const [salaTrail, setSalaTrail] = useState<string[]>(() => loadStoredSalaTrail());
 
   const {
-    openPreview,
-    scheduleClosePreview,
     togglePin,
     closePopover,
     closePreviewOnViewportMove,
@@ -831,17 +829,6 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     [togglePin]
   );
 
-  const handleHoverIncidentsStart = useCallback(
-    (rect: DOMRect) => {
-      openPreview('header-alerts', rect);
-    },
-    [openPreview]
-  );
-
-  const handleHoverIncidentsEnd = useCallback(() => {
-    scheduleClosePreview('header-alerts');
-  }, [scheduleClosePreview]);
-
   const handleSelectIncident = useCallback(
     (inc: TopologyIncident) => {
       closePopover();
@@ -1052,8 +1039,6 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         onSelectRing={handleSelectRing}
         onClearFocus={() => setFocusedNodeId(null)}
         onToggleIncidents={handleToggleIncidents}
-        onHoverIncidentsStart={handleHoverIncidentsStart}
-        onHoverIncidentsEnd={handleHoverIncidentsEnd}
         onSearchChange={handleSearchChange}
         onSearchSubmit={handleSearchSubmit}
         onToggleTheme={handleToggleTheme}

@@ -85,7 +85,7 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     onClickEdgeDevicesBadge,
   } = data;
 
-  const { openPreview, scheduleClosePreview, togglePin } = usePopoverActions();
+  const { togglePin } = usePopoverActions();
 
   const status: OperationalStatus = telemetry?.status ?? 'nodata';
   const isL1Alert = visualLayer === 'l1' && hasL1Issue;
@@ -372,20 +372,28 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
   const incidentsPopoverId = `node-incidents:${topologyNode.node_id}`;
   const devicesPopoverId = `node-devices:${topologyNode.node_id}`;
 
+  const equipmentIconBtnClass = css`
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: ${tokens.mode === 'light' ? '44px' : '42px'};
+    height: ${tokens.mode === 'light' ? '44px' : '42px'};
+    border-radius: 7px;
+    background: ${tokens.mode === 'light' ? '#F1F5F9' : 'transparent'};
+    border: 1px solid ${tokens.mode === 'light' ? '#E2E8F0' : 'transparent'};
+    padding: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+
+    &:hover {
+      background: color-mix(in srgb, ${tokens.valeAccent} 14%, ${tokens.mode === 'light' ? '#F1F5F9' : 'transparent'});
+      border-color: color-mix(in srgb, ${tokens.valeAccent} 60%, transparent);
+    }
+  `;
+
   return (
-    <div
-      className={cardClass}
-      data-vale-popover-trigger={nodePopoverId}
-      onMouseEnter={(e) => {
-        openPreview(nodePopoverId, e.currentTarget.getBoundingClientRect());
-      }}
-      onMouseLeave={() => {
-        scheduleClosePreview(nodePopoverId);
-      }}
-      onClick={(e) => {
-        togglePin(nodePopoverId, e.currentTarget.getBoundingClientRect());
-      }}
-    >
+    <div className={cardClass}>
       <Handle type="target" id="top-t" position={Position.Top} style={invisibleHandle} />
       <Handle type="source" id="top-s" position={Position.Top} style={invisibleHandle} />
       <Handle type="target" id="bottom-t" position={Position.Bottom} style={invisibleHandle} />
@@ -397,25 +405,19 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
 
       <div className={upperBandClass}>
         <div className={topTitleRowClass}>
-          {tokens.mode === 'light' ? (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: 44,
-                height: 44,
-                borderRadius: 7,
-                background: '#F1F5F9',
-                border: '1px solid #E2E8F0',
-                flexShrink: 0,
-              }}
-            >
-              {renderEquipmentIcon(topologyNode.role, iconColor)}
-            </span>
-          ) : (
-            renderEquipmentIcon(topologyNode.role, iconColor)
-          )}
+          <button
+            type="button"
+            className={`nodrag nopan ${equipmentIconBtnClass}`}
+            data-vale-popover-trigger={nodePopoverId}
+            title={`Ver detalhes de ${topologyNode.label || topologyNode.hostname}`}
+            aria-label={`Ver detalhes de ${topologyNode.label || topologyNode.hostname}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              togglePin(nodePopoverId, e.currentTarget.getBoundingClientRect());
+            }}
+          >
+            {renderEquipmentIcon(topologyNode.role, iconColor)}
+          </button>
           <div className={hostnameClass}>{topologyNode.label || topologyNode.hostname}</div>
         </div>
         <div className={ipClass}>{topologyNode.ip || '—'}</div>
@@ -430,14 +432,6 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
               type="button"
               className={clickableActionBtnClass(incidentAccent, true)}
               data-vale-popover-trigger={incidentsPopoverId}
-              onMouseEnter={(e) => {
-                e.stopPropagation();
-                scheduleClosePreview(nodePopoverId);
-                openPreview(incidentsPopoverId, e.currentTarget.getBoundingClientRect());
-              }}
-              onMouseLeave={() => {
-                scheduleClosePreview(incidentsPopoverId);
-              }}
               onClick={(e) => {
                 e.stopPropagation();
                 const rect = e.currentTarget.getBoundingClientRect();
@@ -456,14 +450,6 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
               type="button"
               className={clickableActionBtnClass(edgeAccent, edgeDeviceDownCount > 0)}
               data-vale-popover-trigger={devicesPopoverId}
-              onMouseEnter={(e) => {
-                e.stopPropagation();
-                scheduleClosePreview(nodePopoverId);
-                openPreview(devicesPopoverId, e.currentTarget.getBoundingClientRect());
-              }}
-              onMouseLeave={() => {
-                scheduleClosePreview(devicesPopoverId);
-              }}
               onClick={(e) => {
                 e.stopPropagation();
                 const rect = e.currentTarget.getBoundingClientRect();
