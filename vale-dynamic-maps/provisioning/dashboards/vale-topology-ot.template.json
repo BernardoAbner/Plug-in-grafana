@@ -60,7 +60,7 @@
         "defaultTheme": "dark",
         "salaVariableName": "sala",
         "switchDrilldownUrl": "/d/switch-detalhes?var-hostname=${hostname}",
-        "showMinimap": true,
+        "showMinimap": false,
         "showGrid": true,
         "defaultVisualLayer": "operation",
         "edgeLineStyle": "smoothstep",

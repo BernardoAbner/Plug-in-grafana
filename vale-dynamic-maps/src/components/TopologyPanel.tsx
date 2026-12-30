@@ -122,7 +122,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadStoredTheme(options.defaultTheme ?? 'dark'));
   const [visualLayer, setVisualLayer] = useState<VisualLayer>(options.defaultVisualLayer ?? 'operation');
   const lineStyle: EdgeLineStyle = options.edgeLineStyle ?? 'smoothstep';
-  const [showMiniMap, setShowMiniMap] = useState<boolean>(Boolean(options.showMinimap));
+  const [showMiniMap, setShowMiniMap] = useState<boolean>(false);
   const [activeRing, setActiveRing] = useState<string | null>(null);
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const [isolatedPathTargetId, setIsolatedPathTargetId] = useState<string | null>(null);
@@ -194,10 +194,6 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   }, [options.defaultVisualLayer]);
 
   useEffect(() => {
-    setShowMiniMap(Boolean(options.showMinimap));
-  }, [options.showMinimap]);
-
-  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setFocusedNodeId(null);
@@ -254,8 +250,19 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     if (!focusedNodeId) {
       return null;
     }
+    const extracted = extractUpstreamPathSubgraph({
+      targetNodeId: focusedNodeId,
+      nodes: parsed.nodes,
+      edges: parsed.edges,
+      byNodeId: telemetry.byNodeId,
+      byEdgeId: telemetry.byEdgeId,
+      graphAnalysis,
+    });
+    if (extracted) {
+      return { nodeIds: extracted.nodeIds, edgeIds: extracted.edgeIds };
+    }
     return computeFocusSet(focusedNodeId, parsed.nodes, parsed.edges);
-  }, [focusedNodeId, parsed.nodes, parsed.edges]);
+  }, [focusedNodeId, parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, graphAnalysis]);
 
   // Busca 100% reativa e leve: retorna null imediatamente ao apagar texto,
   // sem jamais recalcular layout, roteamento de arestas ou fitView durante a digitação.

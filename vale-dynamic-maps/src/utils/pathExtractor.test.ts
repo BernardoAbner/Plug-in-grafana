@@ -128,6 +128,28 @@ describe('pathExtractor — Isolar caminho (Mini-Topologia Sob Demanda)', () => 
     })!;
     expect(resA04.healthStatus).toBe('redundant');
     expect(resA04.nodeIds.has('SIM-SE01-DIST-04')).toBe(false);
+
+    // ANEL-07: clicar em A07-SW06 (meio da perna direita) ou A07-SW07 (base) deve destacar o ANEL-07 completo + DIST-05 + CORE-01
+    const resA07Mid = extractUpstreamPathSubgraph({
+      targetNodeId: 'SIM-SE01-A07-SW06',
+      nodes: se01.nodes,
+      edges: se01.edges,
+      byNodeId: normalTel.byNodeId,
+      byEdgeId: normalTel.byEdgeId,
+    })!;
+    const resA07Bottom = extractUpstreamPathSubgraph({
+      targetNodeId: 'SIM-SE01-A07-SW07',
+      nodes: se01.nodes,
+      edges: se01.edges,
+      byNodeId: normalTel.byNodeId,
+      byEdgeId: normalTel.byEdgeId,
+    })!;
+    expect(Array.from(resA07Mid.nodeIds).sort()).toEqual(Array.from(resA07Bottom.nodeIds).sort());
+    expect(resA07Mid.nodeIds.has('SIM-SE01-A07-SW01')).toBe(true);
+    expect(resA07Mid.nodeIds.has('SIM-SE01-A07-SW04')).toBe(true);
+    expect(resA07Mid.nodeIds.has('SIM-SE01-DIST-05')).toBe(true);
+    expect(resA07Mid.nodeIds.has('SIM-SE01-CORE-01')).toBe(true);
+    expect(resA07Mid.healthStatus).toBe('redundant');
   });
 
   it('SIM-SE01: isolates distribution switch DIST-02 with upstream backbone to CORE + downstream dependent rings (ANEL-02 & ANEL-03)', () => {
