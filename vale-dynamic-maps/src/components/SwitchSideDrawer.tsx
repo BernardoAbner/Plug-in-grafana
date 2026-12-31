@@ -794,7 +794,110 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
               </div>
             )}
 
-            {/* 6 KPI Cards Completos de Saúde + Bloco de Inventário/Governança */}
+            {/* 6 KPI Cards Completos de Saúde — Rádio RF prioriza RSSI/SNR; Switch prioriza CPU/Mem/Temp/L1 */}
+            {node.role === 'radio' ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+                <div className={kpiBoxClass}>
+                  <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
+                    Sinal RF (RSSI)
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 800,
+                      fontFamily: MONO_FONT,
+                      color:
+                        tel?.rfRssi !== undefined && tel.rfRssi <= -80
+                          ? tokens.critical
+                          : tel?.rfRssi !== undefined && tel.rfRssi <= -72
+                          ? tokens.warning
+                          : tokens.valeAccent,
+                    }}
+                  >
+                    {tel?.rfRssi !== undefined ? `${tel.rfRssi.toFixed(1)} dBm` : 'N/D'}
+                  </span>
+                </div>
+
+                <div className={kpiBoxClass}>
+                  <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
+                    Qualidade RF (SNR)
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 13,
+                      fontWeight: 800,
+                      fontFamily: MONO_FONT,
+                      color:
+                        tel?.rfSnr !== undefined && tel.rfSnr < 12
+                          ? tokens.critical
+                          : tel?.rfSnr !== undefined && tel.rfSnr < 18
+                          ? tokens.warning
+                          : tokens.textPrimary,
+                    }}
+                  >
+                    {tel?.rfSnr !== undefined ? `${tel.rfSnr.toFixed(1)} dB` : 'N/D'}
+                  </span>
+                </div>
+
+                <div className={kpiBoxClass}>
+                  <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
+                    Ping ICMP / Perda
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: 800,
+                      fontFamily: MONO_FONT,
+                      color: tel?.icmpPing === 0 ? tokens.critical : tokens.textPrimary,
+                    }}
+                  >
+                    {tel?.icmpPing === 0 ? 'DOWN (0)' : tel?.icmpPing !== undefined ? 'UP (1)' : 'N/D'}
+                    {' · '}
+                    <span style={{ color: (tel?.icmpLoss ?? 0) > 0 ? tokens.warning : tokens.textSecondary }}>
+                      {tel?.icmpLoss !== undefined ? `${tel.icmpLoss.toFixed(0)}% perda` : '—'}
+                    </span>
+                  </span>
+                </div>
+
+                <div className={kpiBoxClass}>
+                  <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
+                    Latência RTT
+                  </span>
+                  <span style={{ fontSize: 12.5, fontWeight: 800, fontFamily: MONO_FONT, color: tokens.textPrimary }}>
+                    {tel?.icmpSec !== undefined ? `${(tel.icmpSec * 1000).toFixed(1)} ms` : '—'}
+                  </span>
+                </div>
+
+                <div className={kpiBoxClass}>
+                  <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
+                    SNMP & Uptime
+                  </span>
+                  <span style={{ fontSize: 12, fontWeight: 800, fontFamily: MONO_FONT, color: tokens.textPrimary }}>
+                    {tel?.snmpAvailable === 0 ? 'SNMP Indisp.' : 'SNMP OK'} · {formatUptime(tel?.uptimeSec)}
+                  </span>
+                </div>
+
+                <div className={kpiBoxClass}>
+                  <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
+                    Erros L1 / Temp
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 800,
+                      fontFamily: MONO_FONT,
+                      color:
+                        switchL1Summary.totalErrors > 0 || (tel?.temperature ?? 0) >= 65
+                          ? tokens.warning
+                          : tokens.textPrimary,
+                    }}
+                  >
+                    CRC {switchL1Summary.totalErrors}
+                    {tel?.temperature !== undefined ? ` · ${tel.temperature.toFixed(0)} °C` : ''}
+                  </span>
+                </div>
+              </div>
+            ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
               <div className={kpiBoxClass}>
                 <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
@@ -890,6 +993,7 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
                 </span>
               </div>
             </div>
+            )}
 
             <div
               style={{
@@ -967,18 +1071,41 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
               ]}
             />
 
-            <DrawerUplotChart
-              title="CPU & Temperatura"
-              unitLabel="% / °C"
-              tokens={tokens}
-              minY={0}
-              maxY={100}
-              formatValue={(v) => `${v.toFixed(0)}`}
-              series={[
-                { label: 'CPU %', color: '#38BDF8', points: history?.cpuPct ?? [], fillOpacity: 0.18 },
-                { label: 'Temp °C', color: tokens.warning, points: history?.tempC ?? [], fillOpacity: 0.08 },
-              ]}
-            />
+            {node.role === 'radio' ? (
+              <DrawerUplotChart
+                title="Sinal RF — RSSI & SNR"
+                unitLabel="dBm / dB"
+                tokens={tokens}
+                formatValue={(v) => `${v.toFixed(1)}`}
+                series={[
+                  {
+                    label: 'RSSI (dBm)',
+                    color: '#38BDF8',
+                    points: history?.rfRssiDbm ?? [],
+                    fillOpacity: 0.18,
+                  },
+                  {
+                    label: 'SNR (dB)',
+                    color: tokens.valeAccent,
+                    points: history?.rfSnrDb ?? [],
+                    fillOpacity: 0.14,
+                  },
+                ]}
+              />
+            ) : (
+              <DrawerUplotChart
+                title="CPU & Temperatura"
+                unitLabel="% / °C"
+                tokens={tokens}
+                minY={0}
+                maxY={100}
+                formatValue={(v) => `${v.toFixed(0)}`}
+                series={[
+                  { label: 'CPU %', color: '#38BDF8', points: history?.cpuPct ?? [], fillOpacity: 0.18 },
+                  { label: 'Temp °C', color: tokens.warning, points: history?.tempC ?? [], fillOpacity: 0.08 },
+                ]}
+              />
+            )}
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               {portOptions.length > 1 && (

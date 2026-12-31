@@ -212,6 +212,10 @@ export interface TopologyPanelOptions {
   edgeLineStyle: EdgeLineStyle;
   showPortLabels: boolean;
   simulationPreset: SimulationPreset;
+  // Filtro opcional de Host Group no Zabbix para queries sob demanda de Borda (default "/.*/" para achar PLCs/GPS/Câmeras em outros grupos)
+  edgeDeviceGroupFilter?: string;
+  // JSON opcional definindo gráficos uPlot específicos por device_type (PLC, GPS, Camera, IED, etc.)
+  edgeDeviceProfilesJson?: string;
   columns: ColumnMappingOptions;
   zabbixPatterns: ZabbixPatternOptions;
 }

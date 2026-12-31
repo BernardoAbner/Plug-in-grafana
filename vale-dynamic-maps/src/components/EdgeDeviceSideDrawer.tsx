@@ -11,6 +11,7 @@ import {
 } from '../types';
 import { TopologyThemeTokens } from '../theme/tokens';
 import { formatEdgeBps } from '../utils/edgeLabelLayout';
+import { resolveDeviceTypeProfile } from '../utils/deviceMetricProfiles';
 import { buildEdgeDeviceOmSummary } from '../utils/omSummaryBuilder';
 import { classifyEdgeDeviceDuplex } from '../utils/searchMatcher';
 import {
@@ -40,6 +41,8 @@ interface EdgeDeviceSideDrawerProps {
   panelData: PanelData;
   zabbixPatterns?: Partial<ZabbixPatternOptions>;
   simulationPreset?: SimulationPreset;
+  edgeDeviceGroupFilter?: string;
+  edgeDeviceProfilesJson?: string;
   tokens: TopologyThemeTokens;
   isEdgeTopologyActive: boolean;
   onInspectParentSwitch: (parentNodeId: string) => void;
@@ -124,6 +127,8 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
   panelData,
   zabbixPatterns,
   simulationPreset,
+  edgeDeviceGroupFilter,
+  edgeDeviceProfilesJson,
   tokens,
   isEdgeTopologyActive,
   onInspectParentSwitch,
@@ -146,6 +151,11 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
     setCopiedOm(false);
   }, [device.device_id]);
 
+  const deviceProfile = useMemo(
+    () => resolveDeviceTypeProfile(device.device_type, edgeDeviceProfilesJson),
+    [device.device_type, edgeDeviceProfilesJson]
+  );
+
   useEffect(() => {
     let cancelled = false;
     setLoadingHistory(true);
@@ -157,6 +167,8 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
       telemetry: tel,
       patterns: zabbixPatterns,
       simulationPreset,
+      edgeDeviceGroupFilter,
+      edgeDeviceProfilesJson,
     })
       .then((res) => {
         if (!cancelled) {
@@ -174,7 +186,16 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [device, parentNode, panelData, tel, zabbixPatterns, simulationPreset]);
+  }, [
+    device,
+    parentNode,
+    panelData,
+    tel,
+    zabbixPatterns,
+    simulationPreset,
+    edgeDeviceGroupFilter,
+    edgeDeviceProfilesJson,
+  ]);
 
   const handleCopyOm = useCallback(async () => {
     const summary = buildEdgeDeviceOmSummary({
@@ -546,6 +567,12 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
               {zoneLabel}
             </span>
           </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <span style={{ color: tokens.textSecondary }}>Perfil de Gráficos:</span>
+            <span style={{ fontFamily: MONO_FONT, fontWeight: 700, color: tokens.textPrimary }}>
+              {deviceProfile.label}
+            </span>
+          </div>
         </div>
 
         {/* 4 KPIs Principais do Dispositivo de Borda */}
@@ -657,55 +684,80 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
           </span>
         </div>
 
-        {(history?.rttMs?.length ?? 0) >= 2 || (history?.lossPct?.length ?? 0) >= 2 ? (
+        {/* Gráficos Específicos do Perfil do Tipo de Equipamento (PLC, GPS, Câmera, custom JSON...) */}
+        {(history?.profiledCharts ?? []).map((chart) => (
           <DrawerUplotChart
-            title="Latência ICMP & Perda do Ativo"
-            unitLabel="ms / %"
+            key={chart.id}
+            title={chart.title}
+            unitLabel={chart.unit}
             tokens={tokens}
-            minY={0}
-            formatValue={(v) => `${v.toFixed(1)}`}
-            series={[
-              { label: 'RTT (ms)', color: tokens.valeAccent, points: history?.rttMs ?? [], fillOpacity: 0.18 },
-              {
-                label: 'Perda (%)',
-                color: tokens.critical,
-                points: history?.lossPct ?? [],
-                fillOpacity: 0.12,
-                stepped: true,
-              },
-            ]}
+            minY={chart.minY}
+            maxY={chart.maxY}
+            formatValue={(v) => (Number.isInteger(v) ? `${v}` : `${v.toFixed(1)}`)}
+            series={chart.series.map((s) => ({
+              label: s.label,
+              color: s.color,
+              points: s.points,
+              fillOpacity: 0.16,
+              stepped: s.stepped,
+            }))}
           />
-        ) : (
+        ))}
+
+        {(deviceProfile.includeIcmpChart ||
+          (history?.rttMs?.length ?? 0) >= 2 ||
+          (history?.lossPct?.length ?? 0) >= 2) &&
+          ((history?.rttMs?.length ?? 0) >= 2 || (history?.lossPct?.length ?? 0) >= 2 ? (
+            <DrawerUplotChart
+              title="Latência ICMP & Perda do Ativo"
+              unitLabel="ms / %"
+              tokens={tokens}
+              minY={0}
+              formatValue={(v) => `${v.toFixed(1)}`}
+              series={[
+                { label: 'RTT (ms)', color: tokens.valeAccent, points: history?.rttMs ?? [], fillOpacity: 0.18 },
+                {
+                  label: 'Perda (%)',
+                  color: tokens.critical,
+                  points: history?.lossPct ?? [],
+                  fillOpacity: 0.12,
+                  stepped: true,
+                },
+              ]}
+            />
+          ) : (
+            <DrawerUplotChart
+              title="Disponibilidade do Ativo"
+              unitLabel="0=Fora / 1=OK"
+              tokens={tokens}
+              minY={0}
+              maxY={1.1}
+              formatValue={(v) => (v >= 0.5 ? '1 (UP)' : '0 (DOWN)')}
+              series={[
+                {
+                  label: 'Status',
+                  color: status === 'down' ? tokens.critical : tokens.valeAccent,
+                  points: history?.pingStatus ?? [],
+                  fillOpacity: 0.2,
+                  stepped: true,
+                },
+              ]}
+            />
+          ))}
+
+        {deviceProfile.includeParentPortTrafficChart && (
           <DrawerUplotChart
-            title="Disponibilidade do Ativo"
-            unitLabel="0=Fora / 1=OK"
+            title={`Tráfego Físico na Porta ${device.switch_port || 'do Switch Pai'}`}
+            unitLabel="bps"
             tokens={tokens}
             minY={0}
-            maxY={1.1}
-            formatValue={(v) => (v >= 0.5 ? '1 (UP)' : '0 (DOWN)')}
+            formatValue={formatBpsAxis}
             series={[
-              {
-                label: 'Status',
-                color: status === 'down' ? tokens.critical : tokens.valeAccent,
-                points: history?.pingStatus ?? [],
-                fillOpacity: 0.2,
-                stepped: true,
-              },
+              { label: 'RX', color: '#38BDF8', points: history?.portRxBps ?? [], fillOpacity: 0.2 },
+              { label: 'TX', color: '#818CF8', points: history?.portTxBps ?? [], fillOpacity: 0.12 },
             ]}
           />
         )}
-
-        <DrawerUplotChart
-          title={`Tráfego Físico na Porta ${device.switch_port || 'do Switch Pai'}`}
-          unitLabel="bps"
-          tokens={tokens}
-          minY={0}
-          formatValue={formatBpsAxis}
-          series={[
-            { label: 'RX', color: '#38BDF8', points: history?.portRxBps ?? [], fillOpacity: 0.2 },
-            { label: 'TX', color: '#818CF8', points: history?.portTxBps ?? [], fillOpacity: 0.12 },
-          ]}
-        />
 
         {(history?.customSeries ?? []).map((cs) => (
           <DrawerUplotChart

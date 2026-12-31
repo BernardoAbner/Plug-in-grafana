@@ -204,6 +204,36 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
       defaultValue: DEFAULT_ZABBIX_PATTERNS.pingPattern,
     })
     .addTextInput({
+      path: 'zabbixPatterns.lossPattern',
+      name: 'Regex ICMP loss',
+      category: ['Padrões Zabbix (Regex)'],
+      defaultValue: DEFAULT_ZABBIX_PATTERNS.lossPattern,
+    })
+    .addTextInput({
+      path: 'zabbixPatterns.rttPattern',
+      name: 'Regex ICMP response time (RTT)',
+      category: ['Padrões Zabbix (Regex)'],
+      defaultValue: DEFAULT_ZABBIX_PATTERNS.rttPattern,
+    })
+    .addTextInput({
+      path: 'zabbixPatterns.cpuPattern',
+      name: 'Regex CPU utilization',
+      category: ['Padrões Zabbix (Regex)'],
+      defaultValue: DEFAULT_ZABBIX_PATTERNS.cpuPattern,
+    })
+    .addTextInput({
+      path: 'zabbixPatterns.memPattern',
+      name: 'Regex Memory utilization',
+      category: ['Padrões Zabbix (Regex)'],
+      defaultValue: DEFAULT_ZABBIX_PATTERNS.memPattern,
+    })
+    .addTextInput({
+      path: 'zabbixPatterns.tempPattern',
+      name: 'Regex Temperature',
+      category: ['Padrões Zabbix (Regex)'],
+      defaultValue: DEFAULT_ZABBIX_PATTERNS.tempPattern,
+    })
+    .addTextInput({
       path: 'zabbixPatterns.rxPattern',
       name: 'Regex Bits received (RX)',
       category: ['Padrões Zabbix (Regex)'],
@@ -226,5 +256,46 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
       name: 'Regex Duplex status',
       category: ['Padrões Zabbix (Regex)'],
       defaultValue: DEFAULT_ZABBIX_PATTERNS.ifDuplexPattern,
+    })
+    .addTextInput({
+      path: 'zabbixPatterns.ifErrorsPattern',
+      name: 'Regex Erros L1 (CRC / Errors)',
+      category: ['Padrões Zabbix (Regex)'],
+      defaultValue: DEFAULT_ZABBIX_PATTERNS.ifErrorsPattern,
+    })
+    .addTextInput({
+      path: 'zabbixPatterns.rfRssiPattern',
+      name: 'Regex Rádio RF — RSSI (dBm)',
+      description: 'Usado nos KPIs e no gráfico temporal RSSI/SNR do painel lateral de Rádios.',
+      category: ['Padrões Zabbix (Regex)'],
+      defaultValue: DEFAULT_ZABBIX_PATTERNS.rfRssiPattern,
+    })
+    .addTextInput({
+      path: 'zabbixPatterns.rfSnrPattern',
+      name: 'Regex Rádio RF — SNR / CINR (dB)',
+      description: 'Usado nos KPIs e no gráfico temporal RSSI/SNR do painel lateral de Rádios.',
+      category: ['Padrões Zabbix (Regex)'],
+      defaultValue: DEFAULT_ZABBIX_PATTERNS.rfSnrPattern,
+    })
+    .addTextInput({
+      path: 'edgeDeviceGroupFilter',
+      name: 'Host Group Zabbix para Borda (sob demanda)',
+      description:
+        'Filtro de Host Group usado na consulta sob demanda de Dispositivos de Borda. Use /.*/ para buscar PLCs/GPS/Câmeras em qualquer grupo do Zabbix.',
+      category: ['Borda OT & Perfis de Gráficos'],
+      defaultValue: '/.*/',
+    })
+    .addTextInput({
+      path: 'edgeDeviceProfilesJson',
+      name: 'Perfis de Gráficos por Tipo de Borda (JSON)',
+      description:
+        'Opcional. Array JSON com perfis por device_type (ex.: PLC, GPS, Camera, Balanca) definindo gráficos uPlot e regexes dos itens Zabbix. Vazio usa os presets padrão.',
+      category: ['Borda OT & Perfis de Gráficos'],
+      defaultValue: '',
+      settings: {
+        useTextarea: true,
+        rows: 5,
+        placeholder: '[{"id":"balanca","label":"Balança","deviceTypes":["balanca"],"charts":[{"id":"peso","title":"Estabilidade","unit":"ms","metrics":[{"label":"Latência","pattern":"(response|latency)"}]}]}]',
+      },
     });
 });

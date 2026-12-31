@@ -13,6 +13,7 @@ import {
   TopologyNode,
 } from '../../types';
 import { analyzeTopologyGraph } from '../graphIntelligence';
+import { resolveDeviceTypeProfile } from '../deviceMetricProfiles';
 import { buildEdgeDeviceOmSummary, buildOmDiagnosticSummary } from '../omSummaryBuilder';
 import {
   buildAlignedDataWithGaps,
@@ -369,8 +370,13 @@ describe('Fase 3 — uPlot Gap Engine, On-Demand Zabbix History & Resumo OM', ()
     expect(bundle.source).toBe('ondemand_datasource');
     expect(bundle.rttMs.map((p) => Number(p.value?.toFixed(1)))).toEqual([2.1, 2.4, 2.2]);
     expect(bundle.portRxBps.map((p) => p.value)).toEqual([1_400_000, 1_550_000, 1_480_000]);
-    expect(bundle.customSeries).toHaveLength(1);
-    expect(bundle.customSeries[0].name).toBe('Scan time PLC ms');
+    // Como device_type = 'PLC', o item 'Scan time PLC ms' é capturado automaticamente no gráfico do perfil PLC!
+    expect(bundle.profileId).toBe('plc');
+    expect(bundle.profiledCharts).toHaveLength(1);
+    expect(bundle.profiledCharts[0].title).toContain('PLC');
+    expect(bundle.profiledCharts[0].series[0].points.map((p) => p.value)).toEqual([11.2, 11.4, 11.1]);
+    // Garante que group.filter foi alargado para /.*/ para localizar hosts de borda em outro Host Group do Zabbix
+    expect(queryMock.mock.calls[0][0].targets[0].group.filter).toBe('/.*/');
 
     // Testa também extractEdgeDeviceHistoryFromFrames isolado contra vazamento de outras portas/hosts
     const isolated = extractEdgeDeviceHistoryFromFrames({
@@ -419,5 +425,86 @@ describe('Fase 3 — uPlot Gap Engine, On-Demand Zabbix History & Resumo OM', ()
     expect(edgeOm).toContain('SUSPEITA DE CABO MOVIDO');
     expect(edgeOm).toContain('Scan time PLC=11.1 ms');
     expect(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(edgeOm)).toBe(false);
+  });
+
+  it('Radio RF History & Custom Device Profiles: fetches RSSI/SNR for radios and resolves GPS/Camera/Custom JSON profiles', async () => {
+    mockGetDataSourceSrv.mockReset();
+    const radioNode = makeNode('SIM-MQ01-RAD-02', '10.250.20.14', 'radio', 'RF-LINK');
+    const t0 = 1_700_000_000_000;
+    const times = [t0, t0 + 60_000, t0 + 120_000];
+    const rssiFrame = makeMetricFrame('SIM-MQ01-RAD-02: RF RSSI Signal', times, [-61, -60, -59]);
+    const snrFrame = makeMetricFrame('SIM-MQ01-RAD-02: RF SNR', times, [27, 28, 29]);
+
+    const queryMock = jest.fn().mockResolvedValue({ data: [rssiFrame, snrFrame] });
+    mockGetDataSourceSrv.mockReturnValue({
+      get: jest.fn().mockResolvedValue({ query: queryMock }),
+    });
+
+    const panelData: any = {
+      state: 'Done',
+      series: [],
+      timeRange: { from: { valueOf: () => t0 }, to: { valueOf: () => t0 + 120_000 } },
+      request: {
+        targets: [
+          {
+            refId: 'D',
+            datasource: { type: 'alexanderzobnin-zabbix-datasource', uid: 'zbx-1' },
+            group: { filter: 'OT/Switches' },
+            host: { filter: '/.*/' },
+          },
+        ],
+      },
+    };
+
+    const radioHist = await fetchOnDemandSwitchHistory({
+      node: radioNode,
+      edges: [],
+      panelData,
+      simulationPreset: 'off',
+    });
+
+    expect(radioHist.source).toBe('ondemand_datasource');
+    expect(radioHist.rfRssiDbm.map((p) => p.value)).toEqual([-61, -60, -59]);
+    expect(radioHist.rfSnrDb.map((p) => p.value)).toEqual([27, 28, 29]);
+    expect(queryMock.mock.calls[0][0].targets[0].item.filter).toMatch(/RSSI/i);
+    expect(queryMock.mock.calls[0][0].targets[0].group.filter).toBe('/.*/');
+
+    // Simulação para rádio também gera RSSI & SNR
+    const simRadio = buildSimulatedSwitchHistory({
+      node: radioNode,
+      edges: [],
+      telemetry: { status: 'up', rfRssi: -60, rfSnr: 28, ports: {} },
+      fromMs: t0,
+      toMs: t0 + 36 * 60_000,
+    });
+    expect(simRadio.rfRssiDbm.length).toBeGreaterThan(10);
+    expect(simRadio.rfSnrDb.length).toBeGreaterThan(10);
+
+    // Perfis de Dispositivos de Borda: GPS, Câmera, IED (Zona C) e JSON customizado (Balança)
+    expect(resolveDeviceTypeProfile('GPS').id).toBe('gps');
+    expect(resolveDeviceTypeProfile('Camera PTZ').id).toBe('camera');
+    expect(resolveDeviceTypeProfile('IED').includeIcmpChart).toBe(false);
+
+    const customJson = JSON.stringify([
+      {
+        id: 'balanca',
+        label: 'Balança Rodoviária',
+        deviceTypes: ['balanca'],
+        charts: [
+          {
+            id: 'estab',
+            title: 'Estabilidade da Célula',
+            unit: 'mV',
+            metrics: [{ label: 'Célula (mV)', pattern: 'cell_mv' }],
+          },
+        ],
+      },
+    ]);
+    const balancaProfile = resolveDeviceTypeProfile('Balanca', customJson);
+    expect(balancaProfile.id).toBe('balanca');
+    expect(balancaProfile.charts[0].title).toBe('Estabilidade da Célula');
+
+    // JSON inválido nunca quebra (fallback seguro)
+    expect(resolveDeviceTypeProfile('PLC', '{json quebrado').id).toBe('plc');
   });
 });

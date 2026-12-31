@@ -2385,6 +2385,8 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
             panelData={data}
             zabbixPatterns={options.zabbixPatterns}
             simulationPreset={options.simulationPreset}
+            edgeDeviceGroupFilter={options.edgeDeviceGroupFilter}
+            edgeDeviceProfilesJson={options.edgeDeviceProfilesJson}
             tokens={tokens}
             isEdgeTopologyActive={Boolean(edgeTopologyLayout)}
             onInspectParentSwitch={(parentNodeId) => handleOpenSideDrawer(parentNodeId)}
