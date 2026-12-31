@@ -163,8 +163,7 @@ describe('layoutOrganizer', () => {
       makeNode('R01-SW03', 'access', 300, 500, false, 'RAMAIS-01'),
       makeNode('R01-SW04', 'access', 300, 700, false, 'RAMAIS-01'),
       makeNode('C01-SW01', 'access', 700, 500, false, 'CASCATA-01'),
-      makeNode('C01-SW02', 'access', 700, 650, false, 'CASCATA-01'),
-      makeNode('C01-SW03', 'access', 700, 800, false, 'CASCATA-01'),
+      makeNode('C01-SW02', 'access', 950, 500, false, 'CASCATA-01'),
     ];
     const edges = [
       // 4 ramais independentes em estrela direto no CORE-1 (0 enlaces internos entre si)
@@ -172,10 +171,9 @@ describe('layoutOrganizer', () => {
       makeEdge('ER2', 'CORE-1', 'R01-SW02'),
       makeEdge('ER3', 'CORE-1', 'R01-SW03'),
       makeEdge('ER4', 'CORE-1', 'R01-SW04'),
-      // Cascata linear de 3 switches onde apenas C01-SW01 recebe uplink do CORE-1
+      // Cascata linear de 2 switches (ex.: CASCATA-01 da SIM-SE06) onde apenas C01-SW01 recebe uplink do CORE-1
       makeEdge('EC1', 'CORE-1', 'C01-SW01'),
       makeEdge('EC2', 'C01-SW01', 'C01-SW02'),
-      makeEdge('EC3', 'C01-SW02', 'C01-SW03'),
     ];
 
     const laidOut = computeStructuredTopologyLayout(nodes, edges, {
@@ -188,13 +186,10 @@ describe('layoutOrganizer', () => {
     expect(new Set(ramais.map((n) => n.y)).size).toBe(1);
     expect(new Set(ramais.map((n) => n.x)).size).toBe(4);
 
-    // Na cascata linear de 3 switches, C01-SW01 fica no topo (row 0) e os filhos descem alinhados na mesma coluna X
+    // Na cascata linear (mesmo com apenas 2 switches!), C01-SW01 fica em cima e C01-SW02 desce na VERTICAL (mesmo X)!
     const c1 = laidOut.find((n) => n.node_id === 'C01-SW01')!;
     const c2 = laidOut.find((n) => n.node_id === 'C01-SW02')!;
-    const c3 = laidOut.find((n) => n.node_id === 'C01-SW03')!;
     expect(c1.x).toBe(c2.x);
-    expect(c2.x).toBe(c3.x);
     expect(c1.y).toBeLessThan(c2.y);
-    expect(c2.y).toBeLessThan(c3.y);
   });
 });

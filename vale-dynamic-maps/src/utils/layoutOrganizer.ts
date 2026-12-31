@@ -186,22 +186,6 @@ function buildRingColumnSlots(
     };
   }
 
-  if (n === 2) {
-    const sorted2 = [...ringNodes].sort(compareByUpstreamAndPort);
-    return {
-      slots: [
-        { node: sorted2[0], col: 0, row: 0 },
-        { node: sorted2[1], col: 1, row: 0 },
-      ],
-      numCols: 2,
-      numRows: 1,
-      groupKind: (uplinkScores.get(sorted2[0].node_id)?.length ?? 0) > 0 &&
-        (uplinkScores.get(sorted2[1].node_id)?.length ?? 0) > 0
-        ? 'ring'
-        : 'cascade',
-    };
-  }
-
   // Verifica se algum componente conexo interno fecha ciclo (ciclo interno ou >= 2 uplinks para camada superior)
   const compVisited = new Set<string>();
   const components: string[][] = [];
@@ -240,6 +224,20 @@ function buildRingColumnSlots(
       hasRingCycle = true;
     }
     components.push(comp);
+  }
+
+  // Par de 2 switches com duplo uplink fechando anel redundante -> mantém lado a lado (2 colunas)
+  if (n === 2 && hasRingCycle) {
+    const sorted2 = [...ringNodes].sort(compareByUpstreamAndPort);
+    return {
+      slots: [
+        { node: sorted2[0], col: 0, row: 0 },
+        { node: sorted2[1], col: 1, row: 0 },
+      ],
+      numCols: 2,
+      numRows: 1,
+      groupKind: 'ring',
+    };
   }
 
   // CASO 2: Cascata / Árvore pura sem ciclo de retorno

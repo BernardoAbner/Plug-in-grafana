@@ -151,6 +151,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const [activeRing, setActiveRing] = useState<string | null>(null);
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const [locatedNodeId, setLocatedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [isolatedPathTargetId, setIsolatedPathTargetId] = useState<string | null>(null);
   const [edgeTopologyNodeId, setEdgeTopologyNodeId] = useState<string | null>(null);
   const [drawerNodeId, setDrawerNodeId] = useState<string | null>(null);
@@ -216,6 +217,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     }
     setFocusedNodeId(null);
     setLocatedNodeId(null);
+    setSelectedEdgeId(null);
     setActiveRing(null);
     setIsolatedPathTargetId(null);
     setEdgeTopologyNodeId(null);
@@ -243,6 +245,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       if (e.key === 'Escape') {
         setFocusedNodeId(null);
         setLocatedNodeId(null);
+        setSelectedEdgeId(null);
         setIsolatedPathTargetId(null);
         setEdgeTopologyNodeId(null);
         setDrawerNodeId(null);
@@ -297,7 +300,19 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     [parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, parsed.edgeDevices]
   );
 
+  const selectedEdge = useMemo(
+    () => (selectedEdgeId ? parsed.edges.find((e) => e.edge_id === selectedEdgeId) ?? null : null),
+    [selectedEdgeId, parsed.edges]
+  );
+
   const focusSet = useMemo(() => {
+    // Clique em uma linha (enlace): destaca exclusivamente o enlace clicado e os 2 switches conectados!
+    if (selectedEdge) {
+      return {
+        nodeIds: new Set<string>([selectedEdge.source_id, selectedEdge.target_id]),
+        edgeIds: new Set<string>([selectedEdge.edge_id]),
+      };
+    }
     // Foco exclusivo em um único switch (ex.: ao clicar em um item de "Borda" no Header — não destaca o caminho!)
     if (locatedNodeId) {
       return { nodeIds: new Set<string>([locatedNodeId]), edgeIds: new Set<string>() };
@@ -317,7 +332,16 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       return { nodeIds: extracted.nodeIds, edgeIds: extracted.edgeIds };
     }
     return computeFocusSet(focusedNodeId, parsed.nodes, parsed.edges);
-  }, [locatedNodeId, focusedNodeId, parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, graphAnalysis]);
+  }, [
+    selectedEdge,
+    locatedNodeId,
+    focusedNodeId,
+    parsed.nodes,
+    parsed.edges,
+    telemetry.byNodeId,
+    telemetry.byEdgeId,
+    graphAnalysis,
+  ]);
 
   // Busca 100% reativa e leve (Ctrl+K entrando na Borda): retorna null imediatamente ao apagar texto,
   // sem jamais recalcular layout, roteamento de arestas ou fitView durante a digitação.
@@ -699,13 +723,31 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   }, [graphAnalysis.incidents]);
 
   const handleNodeIncidentClick = useCallback((nodeId: string) => {
+    setSelectedEdgeId(null);
     setFocusedNodeId(nodeId);
   }, []);
 
   const handleNodeEdgeDevicesClick = useCallback((nodeId: string) => {
     setInitialEdgeDeviceFilter('');
+    setSelectedEdgeId(null);
     setFocusedNodeId(nodeId);
   }, []);
+
+  const handleSelectEdge = useCallback(
+    (edgeId: string, keepSelected = false) => {
+      setFocusedNodeId(null);
+      setLocatedNodeId(null);
+      setIsProblemsFilterActive(false);
+      setProblemCursorIndex(-1);
+      if (keepSelected) {
+        setSelectedEdgeId(edgeId);
+      } else {
+        closePopover();
+        setSelectedEdgeId((prev) => (prev === edgeId ? null : edgeId));
+      }
+    },
+    [closePopover]
+  );
 
   const handleOpenSideDrawer = useCallback(
     (nodeId: string) => {
@@ -797,11 +839,17 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           ? 'downstream'
           : 'upstream'
         : undefined;
+      const isEndpointOfSelectedEdge = Boolean(
+        !isolatedPathResult &&
+          selectedEdge &&
+          (selectedEdge.source_id === node.node_id || selectedEdge.target_id === node.node_id)
+      );
       const isFocused =
         (!isolatedPathResult &&
           (focusedNodeId === node.node_id ||
             locatedNodeId === node.node_id ||
-            drawerNodeId === node.node_id)) ||
+            drawerNodeId === node.node_id ||
+            isEndpointOfSelectedEdge)) ||
         isSearchHit ||
         isProblemHit ||
         isIsolatedTarget;
@@ -855,6 +903,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     graphAnalysis,
     focusedNodeId,
     locatedNodeId,
+    selectedEdge,
     drawerNodeId,
     drawerEdgeDeviceId,
     focusSet,
@@ -957,6 +1006,8 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           trafficCritPct: critPct,
           isDimmed,
           isHighlighted,
+          isSelectedEdge: !isolatedPathResult && selectedEdgeId === edge.edge_id,
+          onSelectEdge: handleSelectEdge,
           isolatedRelation,
         },
       };
@@ -977,6 +1028,8 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     options.trafficWarnPct,
     options.trafficCritPct,
     focusSet,
+    selectedEdgeId,
+    handleSelectEdge,
     problemsFilterSet,
     isolatedPathResult,
     searchMatchNodeIds,
@@ -1084,6 +1137,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       setIsolatedPathTargetId(null);
       setEdgeTopologyNodeId(null);
       setLocatedNodeId(null);
+      setSelectedEdgeId(null);
       setIsProblemsFilterActive(false);
       setActiveRing(ringId);
       setFocusedNodeId(null);
@@ -1106,6 +1160,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       setIsProblemsFilterActive(false);
       setFocusedNodeId(null);
       setLocatedNodeId(null);
+      setSelectedEdgeId(null);
       setIsolatedPathTargetId(nodeId);
     },
     [parsed.nodes, parsed.edges, closePopover]
@@ -1120,6 +1175,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       setProblemCursorIndex(-1);
       setFocusedNodeId(null);
       setLocatedNodeId(null);
+      setSelectedEdgeId(null);
       setEdgeTopologyNodeId(nodeId);
     },
     [closePopover]
@@ -1169,6 +1225,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     setActiveRing(null);
     setFocusedNodeId(null);
     setLocatedNodeId(null);
+    setSelectedEdgeId(null);
     setProblemCursorIndex(-1);
     setIsProblemsFilterActive((prev) => {
       const next = !prev;
@@ -1683,6 +1740,127 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           </button>
         </div>
       )}
+
+      {/* Faixa Contextual quando uma Linha / Enlace está clicado (mostra claramente as 2 pontas conectadas) */}
+      {selectedEdge && !focusedNode && !isolatedPathResult && !edgeTopologyLayout && !ringView && (() => {
+        const srcNode = parsed.nodes.find((n) => n.node_id === selectedEdge.source_id);
+        const dstNode = parsed.nodes.find((n) => n.node_id === selectedEdge.target_id);
+        const srcLabel = srcNode?.label || srcNode?.hostname || selectedEdge.source_id;
+        const dstLabel = dstNode?.label || dstNode?.hostname || selectedEdge.target_id;
+        return (
+          <div
+            role="toolbar"
+            aria-label="Enlace selecionado"
+            className={css`
+              flex-shrink: 0;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              flex-wrap: wrap;
+              gap: 10px;
+              padding: 6px 12px;
+              background: ${tokens.surfaceElevated};
+              border-bottom: 1px solid ${tokens.surfaceBorderStrong};
+              color: ${tokens.textPrimary};
+              font-size: 12px;
+              white-space: nowrap;
+              z-index: 25;
+            `}
+          >
+            <RouteIcon size={14} color={tokens.valeAccent} />
+            <span style={{ fontWeight: 700 }}>Enlace conectado:</span>
+            <button
+              type="button"
+              onClick={() => handleOpenSideDrawer(selectedEdge.source_id)}
+              title={`Abrir painel lateral de ${srcLabel}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                height: 24,
+                padding: '0 8px',
+                borderRadius: 5,
+                fontSize: 11.5,
+                fontWeight: 700,
+                background: tokens.surfaceBg,
+                border: `1px solid ${tokens.valeAccent}`,
+                color: tokens.textPrimary,
+                cursor: 'pointer',
+              }}
+            >
+              <span>{srcLabel}</span>
+              {selectedEdge.source_port && (
+                <span
+                  style={{
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                    color: tokens.valeAccent,
+                  }}
+                >
+                  ({selectedEdge.source_port})
+                </span>
+              )}
+            </button>
+
+            <span style={{ color: tokens.textMuted, fontWeight: 700 }}>↔</span>
+
+            <button
+              type="button"
+              onClick={() => handleOpenSideDrawer(selectedEdge.target_id)}
+              title={`Abrir painel lateral de ${dstLabel}`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                height: 24,
+                padding: '0 8px',
+                borderRadius: 5,
+                fontSize: 11.5,
+                fontWeight: 700,
+                background: tokens.surfaceBg,
+                border: `1px solid ${tokens.valeAccent}`,
+                color: tokens.textPrimary,
+                cursor: 'pointer',
+              }}
+            >
+              <span>{dstLabel}</span>
+              {selectedEdge.target_port && (
+                <span
+                  style={{
+                    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                    color: tokens.valeAccent,
+                  }}
+                >
+                  ({selectedEdge.target_port})
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedEdgeId(null);
+                closePopover();
+              }}
+              title="Limpar seleção do enlace (Esc)"
+              aria-label="Limpar seleção do enlace"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 24,
+                height: 24,
+                borderRadius: 5,
+                border: '1px solid transparent',
+                background: 'transparent',
+                color: tokens.textMuted,
+                cursor: 'pointer',
+              }}
+            >
+              <CloseIcon size={13} />
+            </button>
+          </div>
+        );
+      })()}
 
       {/* Faixa Contextual dedicada acima do canvas (nunca sobrepõe o CORE-01 nem nós do topo) */}
       {focusedNode && !isolatedPathResult && !edgeTopologyLayout && !ringView && (
@@ -2208,8 +2386,14 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
             }}
             onNodeClick={(_, node) => {
               if (node.type === 'switchNode' && !edgeTopologyLayout) {
+                setSelectedEdgeId(null);
                 setLocatedNodeId(null);
                 setFocusedNodeId((prev) => (prev === node.id ? null : node.id));
+              }
+            }}
+            onEdgeClick={(_, edge) => {
+              if (edge.type === 'topologyEdge' && !edgeTopologyLayout) {
+                handleSelectEdge(edge.id, false);
               }
             }}
             onNodeDoubleClick={(_, node) => {
@@ -2221,6 +2405,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
             onPaneClick={() => {
               setFocusedNodeId(null);
               setLocatedNodeId(null);
+              setSelectedEdgeId(null);
               closePopover();
             }}
             minZoom={0.18}

@@ -24,6 +24,8 @@ export interface TopologyEdgeData extends Record<string, unknown> {
   trafficCritPct: number;
   isDimmed: boolean;
   isHighlighted: boolean;
+  isSelectedEdge?: boolean;
+  onSelectEdge?: (edgeId: string, keepSelected?: boolean) => void;
   isolatedRelation?: 'upstream' | 'downstream';
 }
 
@@ -113,6 +115,8 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
     trafficCritPct,
     isDimmed,
     isHighlighted,
+    isSelectedEdge = false,
+    onSelectEdge,
     isolatedRelation,
   } = data;
 
@@ -248,16 +252,17 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
     centerBadgeIcon = <AlertTriangleIcon size={14} />;
   }
 
-  const pillBorderColor =
-    isBlockedRep
-      ? tokens.blockedBorder
-      : status === 'down'
-      ? tokens.criticalBorder
-      : status === 'warning'
-      ? tokens.warningBorder
-      : visualLayer === 'operation' || topologyEdge.is_rf || topologyEdge.media_type === 'RF'
-      ? tokens.edgeBadgeBorder
-      : `color-mix(in srgb, ${strokeColor} 84%, transparent)`;
+  const pillBorderColor = isSelectedEdge
+    ? tokens.accent
+    : isBlockedRep
+    ? tokens.blockedBorder
+    : status === 'down'
+    ? tokens.criticalBorder
+    : status === 'warning'
+    ? tokens.warningBorder
+    : visualLayer === 'operation' || topologyEdge.is_rf || topologyEdge.media_type === 'RF'
+    ? tokens.edgeBadgeBorder
+    : `color-mix(in srgb, ${strokeColor} 84%, transparent)`;
 
   const pillTextColor = isBlockedRep
     ? tokens.blocked
@@ -319,14 +324,17 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
         d={edgePath}
         fill="none"
         stroke="transparent"
-        strokeWidth={16}
+        strokeWidth={18}
         style={{ cursor: 'pointer' }}
-        data-vale-popover-trigger={edgePopoverId}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
         onClick={(e) => {
           e.stopPropagation();
-          togglePin(edgePopoverId, makePointerAnchorRect(e.clientX, e.clientY));
+          if (onSelectEdge) {
+            onSelectEdge(topologyEdge.edge_id, false);
+          } else {
+            togglePin(edgePopoverId, makePointerAnchorRect(e.clientX, e.clientY));
+          }
         }}
       />
 
@@ -335,10 +343,10 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
         path={edgePath}
         className={animatedClass}
         style={{
-          stroke: strokeColor,
-          strokeWidth: hovered ? strokeWidth + 1.2 : strokeWidth,
+          stroke: isSelectedEdge && !isAlarming && !isBlockedRep ? tokens.accent : strokeColor,
+          strokeWidth: isSelectedEdge ? strokeWidth + 1.4 : hovered ? strokeWidth + 1.2 : strokeWidth,
           strokeDasharray,
-          opacity: edgeOpacity,
+          opacity: isSelectedEdge ? 1 : edgeOpacity,
           filter: effectiveDimmed ? 'blur(1.2px)' : undefined,
           transition: 'opacity 200ms ease, stroke 150ms ease',
         }}
@@ -353,6 +361,7 @@ const TopologyEdgeComponent: React.FC<EdgeProps<TopologyFlowEdge>> = ({
             onMouseLeave={() => setHovered(false)}
             onClick={(e) => {
               e.stopPropagation();
+              onSelectEdge?.(topologyEdge.edge_id, true);
               togglePin(edgePopoverId, e.currentTarget.getBoundingClientRect());
             }}
           >
