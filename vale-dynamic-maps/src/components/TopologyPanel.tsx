@@ -58,6 +58,7 @@ import {
   EdgeDeviceNode,
 } from './EdgeDeviceNode';
 import { SwitchSideDrawer } from './SwitchSideDrawer';
+import { EdgeDeviceSideDrawer } from './EdgeDeviceSideDrawer';
 import { RingGroupFlowNode, RingGroupNode } from './RingGroupNode';
 import { TopologyEdgeLine, TopologyFlowEdge } from './TopologyEdge';
 import { HeaderStats, HeaderStrip, RingSummary } from './HeaderStrip';
@@ -69,6 +70,8 @@ import {
   ArrowLeftIcon,
   BranchIcon,
   CheckCircleIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
   CloseIcon,
   CoreSwitchIcon,
   DistSwitchIcon,
@@ -150,7 +153,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const [isolatedPathTargetId, setIsolatedPathTargetId] = useState<string | null>(null);
   const [edgeTopologyNodeId, setEdgeTopologyNodeId] = useState<string | null>(null);
   const [drawerNodeId, setDrawerNodeId] = useState<string | null>(null);
+  const [drawerEdgeDeviceId, setDrawerEdgeDeviceId] = useState<string | null>(null);
   const [isProblemsFilterActive, setIsProblemsFilterActive] = useState<boolean>(false);
+  const [problemCursorIndex, setProblemCursorIndex] = useState<number>(-1);
   const [searchQuery, setSearchQuery] = useState('');
   const [initialEdgeDeviceFilter, setInitialEdgeDeviceFilter] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -206,7 +211,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     setIsolatedPathTargetId(null);
     setEdgeTopologyNodeId(null);
     setDrawerNodeId(null);
+    setDrawerEdgeDeviceId(null);
     setIsProblemsFilterActive(false);
+    setProblemCursorIndex(-1);
     closePopover();
     setSalaTrail((prev) => {
       const next = updateSalaBreadcrumbTrail(prev, effectiveSala);
@@ -229,7 +236,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         setIsolatedPathTargetId(null);
         setEdgeTopologyNodeId(null);
         setDrawerNodeId(null);
+        setDrawerEdgeDeviceId(null);
         setIsProblemsFilterActive(false);
+        setProblemCursorIndex(-1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -342,6 +351,22 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     [drawerNodeId, parsed.nodes]
   );
 
+  const drawerEdgeDevice = useMemo(
+    () =>
+      drawerEdgeDeviceId
+        ? parsed.edgeDevices.find((d) => d.device_id === drawerEdgeDeviceId) ?? null
+        : null,
+    [drawerEdgeDeviceId, parsed.edgeDevices]
+  );
+
+  const drawerEdgeParentNode = useMemo(
+    () =>
+      drawerEdgeDevice
+        ? parsed.nodes.find((n) => n.node_id === drawerEdgeDevice.parent_node_id)
+        : undefined,
+    [drawerEdgeDevice, parsed.nodes]
+  );
+
   const isolatedPathResult = useMemo(() => {
     if (!isolatedPathTargetId) {
       return null;
@@ -396,6 +421,30 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     }
     return { nodeIds, edgeIds };
   }, [isProblemsFilterActive, parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, graphAnalysis, l1IssueNodeIds]);
+
+  const orderedProblemNodes = useMemo(() => {
+    if (!problemsFilterSet || problemsFilterSet.nodeIds.size === 0) {
+      return [];
+    }
+    return parsed.nodes
+      .filter((n) => problemsFilterSet.nodeIds.has(n.node_id))
+      .sort((a, b) => {
+        const rank = (nid: string) => {
+          if (graphAnalysis.probableCauseMap[nid] !== undefined) {
+            return 0;
+          }
+          const st = telemetry.byNodeId[nid]?.status;
+          if (st === 'down') {
+            return 1;
+          }
+          if (st === 'warning') {
+            return 2;
+          }
+          return 3;
+        };
+        return rank(a.node_id) - rank(b.node_id) || a.hostname.localeCompare(b.hostname);
+      });
+  }, [problemsFilterSet, parsed.nodes, graphAnalysis.probableCauseMap, telemetry.byNodeId]);
 
   const handleDrillToSala = useCallback(
     (targetSala: string) => {
@@ -627,6 +676,24 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     setFocusedNodeId(nodeId);
   }, []);
 
+  const handleOpenSideDrawer = useCallback(
+    (nodeId: string) => {
+      closePopover();
+      setDrawerEdgeDeviceId(null);
+      setDrawerNodeId(nodeId);
+    },
+    [closePopover]
+  );
+
+  const handleOpenEdgeDeviceDrawer = useCallback(
+    (deviceId: string) => {
+      closePopover();
+      setDrawerNodeId(null);
+      setDrawerEdgeDeviceId(deviceId);
+    },
+    [closePopover]
+  );
+
   const flowNodes: AnyFlowNode[] = useMemo(() => {
     if (edgeTopologyLayout) {
       const parent = edgeTopologyLayout.parentNode;
@@ -656,6 +723,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           isIsolatedTarget: true,
           isDimmed: false,
           onDrillToSala: handleDrillToSala,
+          onOpenSideDrawer: handleOpenSideDrawer,
           onClickIncidentBadge: handleNodeIncidentClick,
           onClickEdgeDevicesBadge: handleNodeEdgeDevicesClick,
         },
@@ -674,6 +742,8 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           device: item.device,
           telemetry: telemetry.byDeviceId[item.device.device_id],
           tokens,
+          isSelected: drawerEdgeDeviceId === item.device.device_id,
+          onSelectDevice: handleOpenEdgeDeviceDrawer,
         },
       }));
 
@@ -737,6 +807,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           isolatedRole,
           isDimmed,
           onDrillToSala: handleDrillToSala,
+          onOpenSideDrawer: handleOpenSideDrawer,
           onClickIncidentBadge: handleNodeIncidentClick,
           onClickEdgeDevicesBadge: handleNodeEdgeDevicesClick,
         },
@@ -754,6 +825,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     focusedNodeId,
     locatedNodeId,
     drawerNodeId,
+    drawerEdgeDeviceId,
     focusSet,
     problemsFilterSet,
     isolatedPathResult,
@@ -764,6 +836,8 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     visualLayer,
     l1IssueNodeIds,
     handleDrillToSala,
+    handleOpenSideDrawer,
+    handleOpenEdgeDeviceDrawer,
     handleNodeIncidentClick,
     handleNodeEdgeDevicesClick,
   ]);
@@ -882,12 +956,17 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     let switchesOk = 0;
     let switchesDown = 0;
     let switchesWarning = 0;
+    let switchesMaintenance = 0;
     let switchesNoData = 0;
     let pendingReview = 0;
 
     for (const node of parsed.nodes) {
-      const st = telemetry.byNodeId[node.node_id]?.status ?? 'nodata';
-      if (st === 'up') {
+      const nTel = telemetry.byNodeId[node.node_id];
+      const st = nTel?.status ?? 'nodata';
+      const inMaint = Boolean(nTel?.inMaintenance || node.in_maintenance);
+      if (inMaint) {
+        switchesMaintenance += 1;
+      } else if (st === 'up') {
         switchesOk += 1;
       } else if (st === 'down') {
         switchesDown += 1;
@@ -943,6 +1022,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       switchesOk,
       switchesDown,
       switchesWarning,
+      switchesMaintenance,
       switchesNoData,
       switchesTotal: parsed.nodes.length,
       ringsOpen,
@@ -1006,17 +1086,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       setActiveRing(null);
       setIsolatedPathTargetId(null);
       setIsProblemsFilterActive(false);
+      setProblemCursorIndex(-1);
       setFocusedNodeId(null);
       setLocatedNodeId(null);
       setEdgeTopologyNodeId(nodeId);
-    },
-    [closePopover]
-  );
-
-  const handleOpenSideDrawer = useCallback(
-    (nodeId: string) => {
-      closePopover();
-      setDrawerNodeId(nodeId);
     },
     [closePopover]
   );
@@ -1042,7 +1115,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       rfInstance.fitView({ padding: pad, maxZoom, duration: 420 });
     }, 55);
     return () => window.clearTimeout(timer);
-  }, [rfInstance, ringView, isolatedPathResult, edgeTopologyLayout, drawerNodeId, effectiveSala]);
+  }, [rfInstance, ringView, isolatedPathResult, edgeTopologyLayout, Boolean(drawerNodeId || drawerEdgeDeviceId), effectiveSala]);
 
   const handleToggleIncidents = useCallback(
     (rect: DOMRect) => {
@@ -1065,6 +1138,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     setActiveRing(null);
     setFocusedNodeId(null);
     setLocatedNodeId(null);
+    setProblemCursorIndex(-1);
     setIsProblemsFilterActive((prev) => {
       const next = !prev;
       if (next) {
@@ -1089,6 +1163,31 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       return next;
     });
   }, [closePopover, parsed.nodes, telemetry.byNodeId, graphAnalysis, l1IssueNodeIds, focusNodesByIds, rfInstance]);
+
+  const handleStepProblem = useCallback(
+    (delta: number) => {
+      if (orderedProblemNodes.length === 0) {
+        return;
+      }
+      setProblemCursorIndex((prev) => {
+        const len = orderedProblemNodes.length;
+        const next = prev < 0 ? (delta >= 0 ? 0 : len - 1) : (prev + delta + len) % len;
+        const target = orderedProblemNodes[next];
+        if (target) {
+          window.setTimeout(() => focusNodesByIds([target.node_id]), 30);
+        }
+        return next;
+      });
+    },
+    [orderedProblemNodes, focusNodesByIds]
+  );
+
+  const handleFitAllProblems = useCallback(() => {
+    setProblemCursorIndex(-1);
+    if (orderedProblemNodes.length > 0) {
+      focusNodesByIds(orderedProblemNodes.map((n) => n.node_id));
+    }
+  }, [orderedProblemNodes, focusNodesByIds]);
 
   const handleClickOpenRingsCounter = useCallback(() => {
     const openRings = rings.filter((r) => r.isOpenRing);
@@ -1131,38 +1230,27 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
 
   const handleSelectSearchEdgeDevice = useCallback(
     (parentNodeId: string, deviceName: string) => {
+      closePopover();
       setIsolatedPathTargetId(null);
       setEdgeTopologyNodeId(null);
       setIsProblemsFilterActive(false);
+      setProblemCursorIndex(-1);
       setActiveRing(null);
       setSearchQuery('');
       setFocusedNodeId(null);
       setLocatedNodeId(parentNodeId);
       setInitialEdgeDeviceFilter(deviceName);
-      window.setTimeout(() => {
-        focusNodesByIds([parentNodeId]);
-        window.setTimeout(() => {
-          const trigger = document.querySelector<HTMLElement>(
-            `[data-vale-popover-trigger="node-devices:${parentNodeId}"]`
-          );
-          const rect =
-            trigger?.getBoundingClientRect() ??
-            ({
-              x: window.innerWidth / 2 - 40,
-              y: window.innerHeight / 2 - 20,
-              left: window.innerWidth / 2 - 40,
-              top: window.innerHeight / 2 - 20,
-              right: window.innerWidth / 2 + 40,
-              bottom: window.innerHeight / 2 + 20,
-              width: 80,
-              height: 40,
-              toJSON: () => ({}),
-            } as DOMRect);
-          togglePin(`node-devices:${parentNodeId}`, rect);
-        }, 480);
-      }, 50);
+
+      const matchedDev = parsed.edgeDevices.find(
+        (d) => d.parent_node_id === parentNodeId && d.name === deviceName
+      );
+      if (matchedDev) {
+        setDrawerNodeId(null);
+        setDrawerEdgeDeviceId(matchedDev.device_id);
+      }
+      window.setTimeout(() => focusNodesByIds([parentNodeId]), 50);
     },
-    [focusNodesByIds, togglePin]
+    [closePopover, parsed.edgeDevices, focusNodesByIds]
   );
 
   const handleSelectIncident = useCallback(
@@ -1233,7 +1321,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   `;
 
   const canvasWrapClass = css`
-    flex: 1;
+    flex: 1 1 0%;
+    min-width: 0;
+    height: 100%;
     min-height: 0;
     position: relative;
     background-color: ${tokens.canvasBg};
@@ -1374,6 +1464,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         breadcrumbItems={breadcrumbItems}
         stats={stats}
         lastUpdatedMs={telemetry.lastUpdatedMs}
+        hasQueryError={data.state === 'Error' || Boolean(data.errors && data.errors.length > 0)}
         rings={rings}
         activeRing={activeRing}
         focusedNodeLabel={focusedNodeLabel}
@@ -1401,6 +1492,166 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         onToggleFullscreen={handleToggleFullscreen}
         onBreadcrumbClick={handleBreadcrumbClick}
       />
+
+      {/* Navegador de Problemas Espalhados pelo Mapa (permite visão panorâmica + salto 1-a-1 entre anéis distantes) */}
+      {isProblemsFilterActive && orderedProblemNodes.length > 0 && (
+        <div
+          role="toolbar"
+          aria-label="Navegação entre problemas espalhados pelo mapa"
+          className={css`
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-wrap: wrap;
+            gap: 8px;
+            padding: 6px 12px;
+            background: ${tokens.surfaceElevated};
+            border-bottom: 1.5px solid ${tokens.warning};
+            color: ${tokens.textPrimary};
+            font-size: 11.5px;
+            z-index: 25;
+          `}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontWeight: 700 }}>
+            <AlertTriangleIcon size={13} color={tokens.warning} />
+            <span>
+              Problemas / L1: <strong>{orderedProblemNodes.length} equipamento(s)</strong>
+            </span>
+          </span>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <button
+              type="button"
+              onClick={() => handleStepProblem(-1)}
+              title="Problema anterior"
+              aria-label="Problema anterior"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 24,
+                height: 24,
+                borderRadius: 5,
+                border: `1px solid ${tokens.surfaceBorderStrong}`,
+                background: tokens.surfaceBg,
+                color: tokens.textPrimary,
+                cursor: 'pointer',
+              }}
+            >
+              <ChevronLeftIcon size={13} />
+            </button>
+
+            <span
+              style={{
+                padding: '2px 8px',
+                borderRadius: 5,
+                background: tokens.surfaceBg,
+                border: `1px solid ${tokens.surfaceBorder}`,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+                fontWeight: 700,
+              }}
+            >
+              {problemCursorIndex >= 0 && orderedProblemNodes[problemCursorIndex]
+                ? `${problemCursorIndex + 1}/${orderedProblemNodes.length}: ${
+                    orderedProblemNodes[problemCursorIndex].label ||
+                    orderedProblemNodes[problemCursorIndex].hostname
+                  } (${orderedProblemNodes[problemCursorIndex].ring_id})`
+                : 'Visão panorâmica (todos)'}
+            </span>
+
+            <button
+              type="button"
+              onClick={() => handleStepProblem(1)}
+              title="Próximo problema"
+              aria-label="Próximo problema"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: 24,
+                height: 24,
+                borderRadius: 5,
+                border: `1px solid ${tokens.surfaceBorderStrong}`,
+                background: tokens.surfaceBg,
+                color: tokens.textPrimary,
+                cursor: 'pointer',
+              }}
+            >
+              <ChevronRightIcon size={13} />
+            </button>
+          </div>
+
+          {problemCursorIndex >= 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleFitAllProblems}
+                style={{
+                  height: 24,
+                  padding: '0 8px',
+                  borderRadius: 5,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  border: `1px solid ${tokens.surfaceBorderStrong}`,
+                  background: tokens.surfaceBg,
+                  color: tokens.textPrimary,
+                  cursor: 'pointer',
+                }}
+              >
+                Enquadrar todos
+              </button>
+
+              {orderedProblemNodes[problemCursorIndex] && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenSideDrawer(orderedProblemNodes[problemCursorIndex].node_id)
+                  }
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    height: 24,
+                    padding: '0 8px',
+                    borderRadius: 5,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    border: `1px solid ${tokens.valeAccent}`,
+                    background: tokens.valeAccent,
+                    color: '#ffffff',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <SidebarPanelIcon size={12} color="#ffffff" />
+                  <span>Abrir Painel</span>
+                </button>
+              )}
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={handleToggleProblemsFilter}
+            title="Sair do filtro de problemas"
+            aria-label="Sair do filtro de problemas"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: 24,
+              height: 24,
+              borderRadius: 5,
+              border: '1px solid transparent',
+              background: 'transparent',
+              color: tokens.textMuted,
+              cursor: 'pointer',
+            }}
+          >
+            <CloseIcon size={13} />
+          </button>
+        </div>
+      )}
 
       {/* Faixa Contextual dedicada acima do canvas (nunca sobrepõe o CORE-01 nem nós do topo) */}
       {focusedNode && !isolatedPathResult && !edgeTopologyLayout && !ringView && (
@@ -1885,12 +2136,23 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         onIsolatePath={handleIsolatePath}
         onOpenEdgeTopology={handleOpenEdgeTopology}
         onOpenSideDrawer={handleOpenSideDrawer}
+        onOpenEdgeDeviceDrawer={(dev) => handleOpenEdgeDeviceDrawer(dev.device_id)}
         canIsolateNode={canIsolateNode}
         onDrillToSala={handleDrillToSala}
         initialEdgeDeviceFilter={initialEdgeDeviceFilter}
       />
 
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          width: '100%',
+          display: 'flex',
+          flexDirection: 'row',
+          overflow: 'hidden',
+          position: 'relative',
+        }}
+      >
         <div ref={canvasWrapRef} className={canvasWrapClass}>
         {parsed.nodes.length === 0 ? (
           <div className={emptyClass}>
@@ -2044,6 +2306,39 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
             </span>
           </div>
         )}
+        {/* Aba rápida na borda direita quando um switch está selecionado e o Drawer direito está recolhido */}
+        {focusedNode && !drawerNode && !drawerEdgeDevice && (
+          <button
+            type="button"
+            onClick={() => handleOpenSideDrawer(focusedNode.node_id)}
+            title={`Abrir painel lateral direito de ${focusedNode.label || focusedNode.hostname}`}
+            aria-label={`Abrir painel lateral direito de ${focusedNode.label || focusedNode.hostname}`}
+            style={{
+              position: 'absolute',
+              right: 0,
+              top: '50%',
+              transform: 'translateY(-50%)',
+              zIndex: 26,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '8px 10px',
+              borderRadius: '8px 0 0 8px',
+              border: `1.5px solid ${tokens.valeAccent}`,
+              borderRight: 'none',
+              background: tokens.surfaceElevated,
+              color: tokens.valeAccent,
+              fontSize: 11.5,
+              fontWeight: 800,
+              boxShadow: tokens.shadow,
+              cursor: 'pointer',
+            }}
+          >
+            <ChevronLeftIcon size={13} color={tokens.valeAccent} />
+            <SidebarPanelIcon size={13} color={tokens.valeAccent} />
+            <span>Painel</span>
+          </button>
+        )}
         </div>
 
         {drawerNode && (
@@ -2064,16 +2359,37 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
             replaceVariables={replaceVariables}
             tokens={tokens}
             canIsolatePath={canIsolateNode(drawerNode.node_id)}
+            lastUpdatedMs={telemetry.lastUpdatedMs}
             onIsolatePath={handleIsolatePath}
             onOpenEdgeTopology={handleOpenEdgeTopology}
             onSelectSwitch={(nextNodeId) => {
+              setDrawerEdgeDeviceId(null);
               setDrawerNodeId(nextNodeId);
               if (!edgeTopologyLayout && !isolatedPathResult) {
                 setLocatedNodeId(nextNodeId);
                 focusNodesByIds([nextNodeId]);
               }
             }}
+            onSelectEdgeDevice={(deviceId) => handleOpenEdgeDeviceDrawer(deviceId)}
             onClose={() => setDrawerNodeId(null)}
+          />
+        )}
+
+        {drawerEdgeDevice && (
+          <EdgeDeviceSideDrawer
+            salaId={effectiveSala}
+            device={drawerEdgeDevice}
+            parentNode={drawerEdgeParentNode}
+            deviceTelemetry={telemetry.byDeviceId[drawerEdgeDevice.device_id]}
+            parentTelemetry={telemetry.byNodeId[drawerEdgeDevice.parent_node_id]}
+            panelData={data}
+            zabbixPatterns={options.zabbixPatterns}
+            simulationPreset={options.simulationPreset}
+            tokens={tokens}
+            isEdgeTopologyActive={Boolean(edgeTopologyLayout)}
+            onInspectParentSwitch={(parentNodeId) => handleOpenSideDrawer(parentNodeId)}
+            onOpenEdgeTopology={handleOpenEdgeTopology}
+            onClose={() => setDrawerEdgeDeviceId(null)}
           />
         )}
       </div>

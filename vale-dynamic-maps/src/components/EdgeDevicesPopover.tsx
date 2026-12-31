@@ -31,6 +31,7 @@ interface EdgeDevicesPopoverProps {
   initialQuery?: string;
   showParentSwitch?: boolean;
   onSelectParentNode?: (nodeId: string) => void;
+  onSelectEdgeDevice?: (device: EdgeDevice) => void;
   onOpenEdgeTopology?: () => void;
   onClose: () => void;
   onMouseEnter?: () => void;
@@ -55,6 +56,7 @@ export const EdgeDevicesPopover: React.FC<EdgeDevicesPopoverProps> = ({
   initialQuery = '',
   showParentSwitch = false,
   onSelectParentNode,
+  onSelectEdgeDevice,
   onOpenEdgeTopology,
   onClose,
   onMouseEnter,
@@ -422,11 +424,21 @@ export const EdgeDevicesPopover: React.FC<EdgeDevicesPopoverProps> = ({
               <div
                 key={dev.device_id}
                 onClick={
-                  showParentSwitch && onSelectParentNode
+                  onSelectEdgeDevice
+                    ? () => {
+                        onClose();
+                        onSelectEdgeDevice(dev);
+                      }
+                    : showParentSwitch && onSelectParentNode
                     ? () => {
                         onClose();
                         onSelectParentNode(dev.parent_node_id);
                       }
+                    : undefined
+                }
+                title={
+                  onSelectEdgeDevice
+                    ? `Abrir métricas e diagnóstico de ${dev.name} no painel lateral direito`
                     : undefined
                 }
                 style={{
@@ -444,7 +456,10 @@ export const EdgeDevicesPopover: React.FC<EdgeDevicesPopoverProps> = ({
                       ? `color-mix(in srgb, ${tokens.warning} 48%, ${tokens.surfaceBorder})`
                       : tokens.surfaceBorder
                   }`,
-                  cursor: showParentSwitch && onSelectParentNode ? 'pointer' : 'default',
+                  cursor:
+                    onSelectEdgeDevice || (showParentSwitch && onSelectParentNode)
+                      ? 'pointer'
+                      : 'default',
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>

@@ -145,5 +145,115 @@ describe('zabbixMatcher', () => {
     expect(result.byNodeId['SW-01'].status).toBe('nodata');
     expect(result.byEdgeId['LNK-1'].status).toBe('nodata');
     expect(result.byEdgeId['LNK-ALT'].status).toBe('blocked');
+    expect(Object.keys(result.byDeviceId)).toHaveLength(0);
+  });
+
+  it('recovers edge RX/TX bidirectionally from peer switch port when source lacks SNMP and tracks trafficFromPeerFallback', () => {
+    // SW-01 (source_port Gi1/1) só responde ping; SW-02 (target_port Gi1/2) reporta RX/TX via SNMP
+    const pingSw1 = makeMetricFrame('SIM-SE01-A01-SW01: ICMP ping', [1]);
+    const pingSw2 = makeMetricFrame('SIM-SE01-A01-SW02: ICMP ping', [1]);
+    const peerTx = makeMetricFrame(
+      'SIM-SE01-A01-SW02: Interface GigabitEthernet1/2(LINK SW01): Bits sent',
+      [180_000_000]
+    );
+    const peerRx = makeMetricFrame(
+      'SIM-SE01-A01-SW02: Interface GigabitEthernet1/2(LINK SW01): Bits received',
+      [95_000_000]
+    );
+
+    const result = matchZabbixTelemetry({
+      series: [pingSw1, pingSw2, peerTx, peerRx],
+      nodes,
+      edges,
+      edgeDevices: [],
+    });
+
+    const lnk = result.byEdgeId['LNK-1'];
+    expect(lnk.status).toBe('up');
+    expect(lnk.rxBps).toBe(180_000_000);
+    expect(lnk.txBps).toBe(95_000_000);
+    expect(lnk.trafficFromPeerFallback).toBe(true);
+  });
+
+  it('supports Maintenance (OM), Acknowledge (ACK), Zone C port-derived Edge Device status, and dynamic customMetrics', () => {
+    const maintFrame = makeMetricFrame('SIM-SE01-A01-SW01: Host maintenance status', [1]);
+    const ackFrame = makeMetricFrame('SIM-SE01-A01-SW01: Event acknowledged', [1]);
+    const pingSw1Down = makeMetricFrame('SIM-SE01-A01-SW01: ICMP ping', [0]);
+
+    const pingSw2Up = makeMetricFrame('SIM-SE01-A01-SW02: ICMP ping', [1]);
+    const portFa04Up = makeMetricFrame(
+      'SIM-SE01-A01-SW02: Interface FastEthernet0/4(RELE ZONA C): Operational status',
+      [1]
+    );
+    const portFa04Rx = makeMetricFrame(
+      'SIM-SE01-A01-SW02: Interface FastEthernet0/4(RELE ZONA C): Bits received',
+      [64_000]
+    );
+    const portFa05Down = makeMetricFrame(
+      'SIM-SE01-A01-SW02: Interface FastEthernet0/5(CLP MOVIDO): Operational status',
+      [2]
+    );
+    const plcPing = makeMetricFrame('PLC-ZONA-B: ICMP ping', [1]);
+    const plcCustom = makeMetricFrame('PLC-ZONA-B: Modbus scan cycle ms', [14.5]);
+
+    const result = matchZabbixTelemetry({
+      series: [
+        maintFrame,
+        ackFrame,
+        pingSw1Down,
+        pingSw2Up,
+        portFa04Up,
+        portFa04Rx,
+        portFa05Down,
+        plcPing,
+        plcCustom,
+      ],
+      nodes,
+      edges,
+      edgeDevices: [
+        {
+          device_id: 'ED-ZONAC',
+          parent_node_id: 'SW-02',
+          switch_port: 'Fa0/4',
+          name: 'RELE-IED-04',
+          ip: '',
+          device_type: 'IED',
+          zabbix_host: '',
+          speed_mbps: 10,
+          duplex: 'Half',
+          dep_nivel: 'porta',
+        },
+        {
+          device_id: 'ED-ZONAB',
+          parent_node_id: 'SW-02',
+          switch_port: 'Fa0/5',
+          name: 'PLC-ZONA-B',
+          ip: '10.250.50.90',
+          device_type: 'PLC',
+          zabbix_host: 'PLC-ZONA-B',
+          speed_mbps: 100,
+          duplex: 'Full',
+          dep_nivel: 'porta',
+          in_maintenance: true,
+        },
+      ],
+    });
+
+    expect(result.byNodeId['SW-01'].status).toBe('down');
+    expect(result.byNodeId['SW-01'].inMaintenance).toBe(true);
+    expect(result.byNodeId['SW-01'].acknowledged).toBe(true);
+
+    // Zona C: sem IP/ICMP próprio, herda status UP e tráfego da porta Fa0/4 do switch pai
+    expect(result.byDeviceId['ED-ZONAC'].status).toBe('up');
+    expect(result.byDeviceId['ED-ZONAC'].portOperStatus).toBe(1);
+    expect(result.byDeviceId['ED-ZONAC'].portRxBps).toBe(64_000);
+
+    // Zona B: responde ICMP mas porta Fa0/5 está DOWN -> cableMovedSuspected + customMetrics + OM
+    expect(result.byDeviceId['ED-ZONAB'].status).toBe('up');
+    expect(result.byDeviceId['ED-ZONAB'].cableMovedSuspected).toBe(true);
+    expect(result.byDeviceId['ED-ZONAB'].inMaintenance).toBe(true);
+    expect(result.byDeviceId['ED-ZONAB'].customMetrics).toEqual([
+      { name: 'Modbus scan cycle ms', value: 14.5 },
+    ]);
   });
 });

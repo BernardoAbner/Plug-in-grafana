@@ -249,6 +249,8 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
   for (const node of input.nodes) {
     const sw: SwitchTelemetry = {
       status: 'nodata',
+      inMaintenance: Boolean(node.in_maintenance),
+      acknowledged: Boolean(node.acknowledged),
       ports: {},
     };
     const hostLower = node.hostname.toLowerCase();
@@ -262,11 +264,25 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
       if (!sw.matchedBy || matchedBy === 'hostname') {
         sw.matchedBy = matchedBy;
       }
+      if (item.labels.maintenance === '1' || item.labels.in_maintenance === '1' || item.labels.maintenance === 'true') {
+        sw.inMaintenance = true;
+      }
+      if (item.labels.acknowledged === '1' || item.labels.ack === '1' || item.labels.acknowledged === 'true') {
+        sw.acknowledged = true;
+      }
       if (item.lastValue === undefined) {
         continue;
       }
 
       const metric = item.metricName;
+      if (/\bmaintenance\b/i.test(metric) && item.lastValue > 0) {
+        sw.inMaintenance = true;
+        continue;
+      }
+      if (/\b(acknowledged|event\s*ack)\b/i.test(metric) && item.lastValue > 0) {
+        sw.acknowledged = true;
+        continue;
+      }
       const ifaceNorm = extractInterfaceFromMetricName(metric);
 
       if (ifaceNorm) {
@@ -348,8 +364,15 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
     const srcPort = findPortTelemetry(srcSw, edge.source_port);
     const dstPort = findPortTelemetry(dstSw, edge.target_port);
 
+    // Fallback bidirecional: se a porta de origem não reportar RX/TX (ex.: switch sem SNMP),
+    // recupera automaticamente invertendo TX/RX da porta do switch vizinho!
     const rxBps = srcPort?.rxBps ?? dstPort?.txBps;
     const txBps = srcPort?.txBps ?? dstPort?.rxBps;
+    const trafficFromPeerFallback = Boolean(
+      srcPort?.rxBps === undefined &&
+        srcPort?.txBps === undefined &&
+        (dstPort?.txBps !== undefined || dstPort?.rxBps !== undefined)
+    );
     const nominalBps =
       srcPort?.speedBps || dstPort?.speedBps || (edge.speed_mbps > 0 ? edge.speed_mbps * 1_000_000 : 1_000_000_000);
 
@@ -399,6 +422,7 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
       status,
       rxBps,
       txBps,
+      trafficFromPeerFallback,
       utilizationPct,
       hasL1Error,
       isHalfDuplex,
@@ -408,31 +432,90 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
     };
   }
 
-  // Dispositivos de borda
+  // Dispositivos de borda (tolerante a lista vazia `[]` em salas novas / Zona Safety)
   const byDeviceId: Record<string, EdgeDeviceTelemetry> = {};
-  for (const dev of input.edgeDevices) {
-    const targetHost = (dev.zabbix_host || dev.name).toLowerCase();
-    const targetIp = dev.ip.toLowerCase();
+  for (const dev of input.edgeDevices ?? []) {
+    const targetHost = (dev.zabbix_host || dev.name || '').trim().toLowerCase();
+    const targetIp = (dev.ip || '').trim().toLowerCase();
     let devStatus: OperationalStatus = 'nodata';
+    let icmpPing: number | undefined;
+    let icmpLoss: number | undefined;
+    let icmpSec: number | undefined;
+    let uptimeSec: number | undefined;
+    let inMaintenance = Boolean(dev.in_maintenance);
+    let acknowledged = Boolean(dev.acknowledged);
+    const customMetrics: NonNullable<EdgeDeviceTelemetry['customMetrics']> = [];
 
     for (const item of items) {
       if (item.lastValue === undefined) {
         continue;
       }
       const matched = matchHost(item, targetHost, targetIp);
-      if (matched && rx.ping?.test(item.metricName)) {
+      if (!matched) {
+        continue;
+      }
+      if (item.labels.maintenance === '1' || item.labels.in_maintenance === '1' || item.labels.maintenance === 'true') {
+        inMaintenance = true;
+      }
+      if (item.labels.acknowledged === '1' || item.labels.ack === '1' || item.labels.acknowledged === 'true') {
+        acknowledged = true;
+      }
+      const m = item.metricName;
+      if (/\bmaintenance\b/i.test(m)) {
+        if (item.lastValue > 0) {
+          inMaintenance = true;
+        }
+      } else if (/\b(acknowledged|event\s*ack)\b/i.test(m)) {
+        if (item.lastValue > 0) {
+          acknowledged = true;
+        }
+      } else if (rx.loss?.test(m)) {
+        icmpLoss = item.lastValue;
+      } else if (rx.rtt?.test(m)) {
+        icmpSec = item.lastValue;
+      } else if (rx.ping?.test(m)) {
+        icmpPing = item.lastValue;
         devStatus = item.lastValue > 0 ? 'up' : 'down';
-        break;
+      } else if (rx.uptime?.test(m)) {
+        uptimeSec = item.lastValue;
+      } else if (!extractInterfaceFromMetricName(m) && customMetrics.length < 8) {
+        customMetrics.push({ name: m, value: item.lastValue });
       }
     }
 
     const parentSw = byNodeId[dev.parent_node_id];
     const parentPort = findPortTelemetry(parentSw, dev.switch_port);
-    const cableMovedSuspected = devStatus === 'up' && parentPort?.operStatus === 2;
+
+    // Zona C (1:1 via porta do switch): se o ativo não possui ping ICMP direto, deriva saúde física pela porta do switch pai
+    if (devStatus === 'nodata' && parentPort?.operStatus !== undefined) {
+      devStatus = parentPort.operStatus === 1 ? 'up' : parentPort.operStatus === 2 ? 'down' : 'nodata';
+    } else if (devStatus === 'up' && icmpLoss !== undefined && icmpLoss >= 20) {
+      devStatus = 'warning';
+    }
+
+    const cableMovedSuspected = icmpPing !== undefined && icmpPing > 0 && parentPort?.operStatus === 2;
+    const portErrors =
+      parentPort &&
+      (parentPort.inErrors !== undefined ||
+        parentPort.outErrors !== undefined ||
+        parentPort.inDiscards !== undefined)
+        ? (parentPort.inErrors ?? 0) + (parentPort.outErrors ?? 0) + (parentPort.inDiscards ?? 0)
+        : undefined;
 
     byDeviceId[dev.device_id] = {
       status: devStatus,
       cableMovedSuspected,
+      inMaintenance,
+      acknowledged,
+      icmpPing,
+      icmpLoss,
+      icmpSec,
+      uptimeSec,
+      portOperStatus: parentPort?.operStatus,
+      portRxBps: parentPort?.rxBps,
+      portTxBps: parentPort?.txBps,
+      portErrors,
+      customMetrics: customMetrics.length > 0 ? customMetrics : undefined,
     };
   }
 

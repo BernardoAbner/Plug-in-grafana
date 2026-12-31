@@ -50,6 +50,7 @@ interface TopologyPopoverHostProps {
   onIsolatePath?: (nodeId: string) => void;
   onOpenEdgeTopology?: (nodeId: string) => void;
   onOpenSideDrawer?: (nodeId: string) => void;
+  onOpenEdgeDeviceDrawer?: (device: EdgeDevice) => void;
   canIsolateNode?: (nodeId: string) => boolean;
   onDrillToSala: (targetSala: string) => void;
   initialEdgeDeviceFilter?: string;
@@ -120,6 +121,7 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
   onIsolatePath,
   onOpenEdgeTopology,
   onOpenSideDrawer,
+  onOpenEdgeDeviceDrawer,
   canIsolateNode,
   onDrillToSala,
   initialEdgeDeviceFilter = '',
@@ -315,6 +317,16 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
             onFocusNode(parentNodeId);
           }
         }}
+        onSelectEdgeDevice={
+          onOpenEdgeDeviceDrawer
+            ? (dev) => {
+                if (onLocateNodeOnly) {
+                  onLocateNodeOnly(dev.parent_node_id);
+                }
+                onOpenEdgeDeviceDrawer(dev);
+              }
+            : undefined
+        }
         onClose={handleClose}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
@@ -424,7 +436,9 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
 
         {hasTraffic && (
           <div className={metricBoxClass}>
-            <span className={metricLabelClass}>Tráfego RX / TX</span>
+            <span className={metricLabelClass}>
+              Tráfego RX / TX{tel?.trafficFromPeerFallback ? ' · Fallback Remoto' : ''}
+            </span>
             <span className={metricMonoValClass}>
               RX {formatEdgeBps(tel?.rxBps)} · TX {formatEdgeBps(tel?.txBps)}
               {tel?.utilizationPct !== undefined ? ` (${tel.utilizationPct.toFixed(1)}%)` : ''}
@@ -595,6 +609,7 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
         byDeviceId={byDeviceId}
         tokens={tokens}
         initialQuery={initialEdgeDeviceFilter}
+        onSelectEdgeDevice={onOpenEdgeDeviceDrawer}
         onOpenEdgeTopology={
           onOpenEdgeTopology && devices.length > 0 ? () => onOpenEdgeTopology(nodeId) : undefined
         }

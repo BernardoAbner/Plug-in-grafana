@@ -89,6 +89,11 @@ function parseNodeRecord(rec: Record<string, unknown>, cols: ColumnMappingOption
     vendor_model: toStr(rec[cols.vendorModelCol] ?? rec.vendor_model),
     is_ring_aggregator: toBool(rec[cols.isRingAggregatorCol] ?? rec.is_ring_aggregator, false),
     drill_target_sala: toStr(rec[cols.drillTargetSalaCol] ?? rec.drill_target_sala),
+    in_maintenance: toBool(
+      rec.in_maintenance ?? rec.maintenance ?? rec.maintenance_status,
+      false
+    ),
+    acknowledged: toBool(rec.acknowledged ?? rec.ack, false),
   };
 }
 
@@ -134,6 +139,11 @@ function parseEdgeDeviceRecord(
     speed_mbps: toNum(rec[cols.deviceSpeedCol] ?? rec.speed_mbps, 100),
     duplex: toStr(rec[cols.duplexCol] ?? rec.duplex, 'Unknown'),
     dep_nivel: toStr(rec[cols.depNivelCol] ?? rec.dep_nivel, 'porta'),
+    in_maintenance: toBool(
+      rec.in_maintenance ?? rec.maintenance ?? rec.maintenance_status,
+      false
+    ),
+    acknowledged: toBool(rec.acknowledged ?? rec.ack, false),
   };
 }
 

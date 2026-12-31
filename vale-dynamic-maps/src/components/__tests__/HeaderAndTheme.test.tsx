@@ -446,4 +446,115 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
     fireEvent.click(screen.getByTitle('Ir para o próximo anel aberto'));
     expect(onClickOpenRingsCounter).toHaveBeenCalledTimes(1);
   });
+
+  it('Pré-Homologação: alerts on stale telemetry / query errors, renders Maintenance (OM), tolerates 0 edge devices, and opens Edge Device Drawer on click', () => {
+    const staleMs = Date.now() - 8 * 60_000; // 8 minutos atrás (>= 5m -> alerta âmbar)
+    const { rerender, unmount } = render(
+      <HeaderStrip
+        tokens={DARK_TOKENS}
+        themeMode="dark"
+        visualLayer="operation"
+        breadcrumbItems={buildBreadcrumbItems({
+          salaTrail: ['sim-se01'],
+          activeSala: 'sim-se01',
+          activeRing: null,
+          focusedNodeLabel: null,
+        })}
+        stats={{
+          ...baseStats,
+          switchesMaintenance: 2,
+          edgeDevicesOk: 0,
+          edgeDevicesTotal: 0,
+        }}
+        lastUpdatedMs={staleMs}
+        hasQueryError={false}
+        rings={[]}
+        activeRing={null}
+        focusedNodeLabel={null}
+        searchQuery=""
+        isFullscreen={false}
+        isIncidentsOpen={false}
+        onSelectLayer={jest.fn()}
+        onSelectRing={jest.fn()}
+        onClearFocus={jest.fn()}
+        onToggleIncidents={jest.fn()}
+        onSearchChange={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onToggleFullscreen={jest.fn()}
+        onBreadcrumbClick={jest.fn()}
+      />
+    );
+
+    expect(screen.getByText(/Defasado há 8m/i)).toBeTruthy();
+    expect(screen.getByTitle('Equipamento(s) em Manutenção Programada (OM)')).toBeTruthy();
+    const zeroBordaBtn = screen.getByTitle(
+      'Nenhum dispositivo de borda cadastrado nesta sala'
+    ) as HTMLButtonElement;
+    expect(zeroBordaBtn.disabled).toBe(true);
+
+    // Quando o datasource falha, o relógio sinaliza explicitamente "Erro coleta"
+    rerender(
+      <HeaderStrip
+        tokens={DARK_TOKENS}
+        themeMode="dark"
+        visualLayer="operation"
+        breadcrumbItems={buildBreadcrumbItems({
+          salaTrail: ['sim-se01'],
+          activeSala: 'sim-se01',
+          activeRing: null,
+          focusedNodeLabel: null,
+        })}
+        stats={baseStats}
+        lastUpdatedMs={staleMs}
+        hasQueryError={true}
+        rings={[]}
+        activeRing={null}
+        focusedNodeLabel={null}
+        searchQuery=""
+        isFullscreen={false}
+        isIncidentsOpen={false}
+        onSelectLayer={jest.fn()}
+        onSelectRing={jest.fn()}
+        onClearFocus={jest.fn()}
+        onToggleIncidents={jest.fn()}
+        onSearchChange={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onToggleFullscreen={jest.fn()}
+        onBreadcrumbClick={jest.fn()}
+      />
+    );
+    expect(screen.getByText(/Erro coleta/i)).toBeTruthy();
+    unmount();
+
+    // Clicar em um ativo no EdgeDevicesPopover dispara onSelectDevice para abrir a gaveta lateral direita
+    const onSelectDevice = jest.fn();
+    const dev: EdgeDevice = {
+      device_id: 'DEV-DRAWER-1',
+      parent_node_id: 'A02-SW05',
+      switch_port: 'Fa0/8',
+      name: 'IHM-OPERACAO-08',
+      ip: '10.250.50.88',
+      device_type: 'IHM',
+      zabbix_host: 'IHM-OPERACAO-08',
+      speed_mbps: 100,
+      duplex: 'Full',
+      dep_nivel: 'porta',
+    };
+    render(
+      <EdgeDevicesPopover
+        id="node-devices:A02-SW05"
+        open
+        mode="pinned"
+        anchorRect={makeRect()}
+        title="Dispositivos de Borda — A02-SW05"
+        devices={[dev]}
+        byDeviceId={{ 'DEV-DRAWER-1': { status: 'up', cableMovedSuspected: false } }}
+        tokens={DARK_TOKENS}
+        onSelectEdgeDevice={onSelectDevice}
+        onClose={jest.fn()}
+      />
+    );
+    fireEvent.click(screen.getByText('IHM-OPERACAO-08'));
+    expect(onSelectDevice).toHaveBeenCalledWith(dev);
+  });
 });

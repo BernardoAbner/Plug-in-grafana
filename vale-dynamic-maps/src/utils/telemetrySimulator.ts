@@ -106,6 +106,7 @@ export function buildSimulatedTelemetry(
       byNodeId[node.node_id] = {
         matchedBy: 'hostname',
         status: 'warning',
+        acknowledged: true,
         icmpPing: 1,
         icmpLoss: 12,
         icmpSec: 0.019,
@@ -231,14 +232,50 @@ export function buildSimulatedTelemetry(
   // Dispositivos de borda
   edgeDevices.forEach((dev, idx) => {
     const parentTel = byNodeId[dev.parent_node_id];
+    const seed = (idx * 23 + 7) % 100;
+    const is10m = dev.speed_mbps > 0 && dev.speed_mbps <= 10;
+    const basePortRx = is10m ? 48_000 + (seed % 25) * 1_200 : 1_450_000 + (seed % 40) * 85_000;
+    const basePortTx = is10m ? 32_000 + (seed % 20) * 950 : 620_000 + (seed % 30) * 45_000;
+
     if (parentTel?.status === 'down') {
-      byDeviceId[dev.device_id] = { status: 'down', cableMovedSuspected: false };
+      byDeviceId[dev.device_id] = {
+        status: 'down',
+        cableMovedSuspected: false,
+        icmpPing: is10m ? undefined : 0,
+        icmpLoss: is10m ? undefined : 100,
+        icmpSec: 0,
+        portOperStatus: 2,
+        portRxBps: 0,
+        portTxBps: 0,
+        portErrors: 0,
+      };
     } else if (preset === 'incident_demo' && dev.parent_node_id === warnNode1Id && idx % 3 === 0) {
-      byDeviceId[dev.device_id] = { status: 'down', cableMovedSuspected: false };
+      byDeviceId[dev.device_id] = {
+        status: 'down',
+        cableMovedSuspected: false,
+        icmpPing: 0,
+        icmpLoss: 100,
+        icmpSec: 0,
+        portOperStatus: 2,
+        portRxBps: 0,
+        portTxBps: 0,
+        portErrors: 3,
+      };
     } else {
+      const moved = preset === 'incident_demo' && dev.parent_node_id === warnNode2Id && idx % 5 === 0;
       byDeviceId[dev.device_id] = {
         status: 'up',
-        cableMovedSuspected: preset === 'incident_demo' && dev.parent_node_id === warnNode2Id && idx % 5 === 0,
+        cableMovedSuspected: moved,
+        inMaintenance: Boolean(dev.in_maintenance),
+        acknowledged: Boolean(dev.acknowledged),
+        icmpPing: is10m ? undefined : 1,
+        icmpLoss: is10m ? undefined : 0,
+        icmpSec: is10m ? undefined : +(0.0018 + (seed % 8) * 0.0005).toFixed(4),
+        uptimeSec: 86400 * (12 + (seed % 40)),
+        portOperStatus: moved ? 2 : 1,
+        portRxBps: moved ? 0 : basePortRx,
+        portTxBps: moved ? 0 : basePortTx,
+        portErrors: 0,
       };
     }
   });

@@ -67,6 +67,8 @@ export function buildOmDiagnosticSummary(params: {
   const nodeMap = new Map(allNodes.map((n) => [n.node_id, n]));
   const tel = byNodeId[node.node_id];
   const status = tel?.status ?? 'nodata';
+  const inMaint = Boolean(tel?.inMaintenance || node.in_maintenance);
+  const isAck = Boolean(tel?.acknowledged || node.acknowledged);
   const isProbableCause = graphAnalysis.probableCauseMap[node.node_id] !== undefined;
   const impactedCount = graphAnalysis.probableCauseMap[node.node_id] ?? 0;
   const impactedById = graphAnalysis.impactedByMap[node.node_id];
@@ -86,7 +88,9 @@ export function buildOmDiagnosticSummary(params: {
     `Equipamento: ${node.label || node.hostname} (${node.hostname})`,
     `IP: ${node.ip || 'N/D'} | Papel: ${node.role.toUpperCase()} | Grupo/Anel: ${node.ring_id || 'N/D'}`,
     `Modelo: ${node.vendor_model || 'Switch Industrial'}`,
-    `Estado Atual: ${formatStatusPt(status)}${isProbableCause ? ' [CAUSA PROVAVEL / RAIZ]' : ''}`,
+    `Estado Atual: ${inMaint ? 'EM MANUTENCAO PROGRAMADA (OM) - ' : ''}${formatStatusPt(status)}${
+      isProbableCause ? ' [CAUSA PROVAVEL / RAIZ]' : ''
+    }${isAck ? ' [RECONHECIDO / ACK]' : ''}`,
   ];
 
   // Diagnóstico topológico
@@ -143,7 +147,9 @@ export function buildOmDiagnosticSummary(params: {
       const eStatus = eTel?.status ?? (e.is_blocked ? 'blocked' : 'nodata');
       const trafficInfo =
         eTel?.rxBps !== undefined || eTel?.txBps !== undefined
-          ? ` | RX ${formatEdgeBps(eTel?.rxBps)} / TX ${formatEdgeBps(eTel?.txBps)}`
+          ? ` | RX ${formatEdgeBps(eTel?.rxBps)} / TX ${formatEdgeBps(eTel?.txBps)}${
+              eTel?.trafficFromPeerFallback ? ' (via ponta remota)' : ''
+            }`
           : '';
       const l1Info =
         eTel && (eTel.totalErrors > 0 || eTel.isHalfDuplex)
@@ -190,6 +196,83 @@ export function buildOmDiagnosticSummary(params: {
         `  - [${d.switch_port || '?'}] ${d.name} (${d.ip || 'sem IP'}, ${d.device_type || 'Borda'}): ${flags.join(', ')}`
       );
     }
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * Gera o texto técnico padronizado de `Copiar Resumo OM` para um Dispositivo de Borda individual.
+ */
+export function buildEdgeDeviceOmSummary(params: {
+  salaId: string;
+  device: EdgeDevice;
+  parentNode?: TopologyNode;
+  deviceTelemetry?: EdgeDeviceTelemetry;
+  parentTelemetry?: SwitchTelemetry;
+  nowMs?: number;
+}): string {
+  const {
+    salaId,
+    device,
+    parentNode,
+    deviceTelemetry: dTel,
+    parentTelemetry: pTel,
+    nowMs = Date.now(),
+  } = params;
+
+  const dt = new Date(nowMs);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${pad(dt.getDate())}/${pad(dt.getMonth() + 1)}/${dt.getFullYear()} ${pad(
+    dt.getHours()
+  )}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+
+  const status = dTel?.status ?? 'nodata';
+  const inMaint = Boolean(dTel?.inMaintenance || device.in_maintenance);
+  const isAck = Boolean(dTel?.acknowledged || device.acknowledged);
+  const dupClass = classifyEdgeDeviceDuplex(device.speed_mbps, device.duplex);
+
+  const lines: string[] = [
+    `[RESUMO DIAGNOSTICO BORDA OT - ${salaId.toUpperCase()}]`,
+    `Data/Hora: ${stamp}`,
+    `Ativo de Borda: ${device.name}${device.zabbix_host ? ` (Host Zabbix: ${device.zabbix_host})` : ''}`,
+    `IP: ${device.ip || 'N/D'} | Tipo: ${device.device_type || 'ot_borda'} | Dependencia: ${device.dep_nivel || 'porta'}`,
+    `Switch Pai: ${parentNode ? `${parentNode.label || parentNode.hostname} (${parentNode.ip || 'N/D'})` : device.parent_node_id} | Porta Fisica: ${device.switch_port || 'N/D'} | Estado Switch Pai: ${formatStatusPt(pTel?.status)}`,
+    `Estado do Ativo: ${inMaint ? 'EM MANUTENCAO (OM) - ' : ''}${formatStatusPt(status)}${isAck ? ' [RECONHECIDO / ACK]' : ''}`,
+    `Negociacao Fisica: ${device.speed_mbps || '?'} Mbps / ${device.duplex || 'N/D'}${
+      dupClass === 'duplex_mismatch'
+        ? ' [ALERTA: 100M HALF-DUPLEX MISMATCH IEEE 802.3u]'
+        : dupClass === 'legacy_10m_half' || dupClass === 'legacy_10m_full'
+        ? ' [Hardware legado 10Base-T normal]'
+        : ''
+    }`,
+  ];
+
+  if (dTel?.cableMovedSuspected) {
+    lines.push(
+      `Diagnostico L2/L3: SUSPEITA DE CABO MOVIDO OU VLAN INCORRETA (Ativo responde ICMP, mas porta ${device.switch_port} consta DOWN no switch).`
+    );
+  }
+
+  const rttStr = dTel?.icmpSec !== undefined ? `${(dTel.icmpSec * 1000).toFixed(1)} ms` : 'N/D';
+  const lossStr = dTel?.icmpLoss !== undefined ? `${dTel.icmpLoss.toFixed(0)}%` : 'N/D';
+  const upStr = formatUptimeShort(dTel?.uptimeSec);
+  lines.push(`Telemetria IP: RTT ${rttStr} | Perda ICMP ${lossStr} | Uptime ${upStr}`);
+
+  if (dTel?.portRxBps !== undefined || dTel?.portTxBps !== undefined || dTel?.portErrors !== undefined) {
+    lines.push(
+      `Porta no Switch (${device.switch_port || '?'}): RX ${formatEdgeBps(dTel?.portRxBps)} | TX ${formatEdgeBps(
+        dTel?.portTxBps
+      )} | Erros CRC/Desc: ${dTel?.portErrors ?? 0}`
+    );
+  }
+
+  if (dTel?.customMetrics && dTel.customMetrics.length > 0) {
+    lines.push(
+      `Metricas Especiais: ${dTel.customMetrics
+        .map((m) => `${m.name}=${m.value}${m.unit ? ` ${m.unit}` : ''}`)
+        .join(' | ')}`
+    );
   }
 
   return lines.join('\n');

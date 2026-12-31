@@ -22,6 +22,8 @@ export interface TopologyNode {
   vendor_model: string;
   is_ring_aggregator: boolean;
   drill_target_sala: string;
+  in_maintenance?: boolean;
+  acknowledged?: boolean;
 }
 
 export interface TopologyEdge {
@@ -49,6 +51,8 @@ export interface EdgeDevice {
   speed_mbps: number;
   duplex: string;
   dep_nivel: string;
+  in_maintenance?: boolean;
+  acknowledged?: boolean;
 }
 
 export interface TopologyMeta {
@@ -80,6 +84,8 @@ export interface PortTelemetry {
 export interface SwitchTelemetry {
   matchedBy?: 'hostname' | 'ip';
   status: OperationalStatus;
+  inMaintenance?: boolean;
+  acknowledged?: boolean;
   icmpPing?: number;
   icmpLoss?: number;
   icmpSec?: number;
@@ -97,6 +103,8 @@ export interface EdgeTelemetry {
   status: OperationalStatus | 'blocked';
   rxBps?: number;
   txBps?: number;
+  /** True quando RX/TX foi recuperado via fallback bidirecional (invertendo TX/RX da ponta remota) */
+  trafficFromPeerFallback?: boolean;
   utilizationPct?: number;
   hasL1Error: boolean;
   isHalfDuplex: boolean;
@@ -105,9 +113,26 @@ export interface EdgeTelemetry {
   rfSnr?: number;
 }
 
+export interface EdgeDeviceCustomMetric {
+  name: string;
+  value: number;
+  unit?: string;
+}
+
 export interface EdgeDeviceTelemetry {
   status: OperationalStatus;
   cableMovedSuspected: boolean;
+  inMaintenance?: boolean;
+  acknowledged?: boolean;
+  icmpPing?: number;
+  icmpLoss?: number;
+  icmpSec?: number;
+  uptimeSec?: number;
+  portOperStatus?: number;
+  portRxBps?: number;
+  portTxBps?: number;
+  portErrors?: number;
+  customMetrics?: EdgeDeviceCustomMetric[];
 }
 
 export interface ColumnMappingOptions {

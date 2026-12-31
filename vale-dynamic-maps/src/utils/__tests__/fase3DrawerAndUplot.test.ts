@@ -13,15 +13,18 @@ import {
   TopologyNode,
 } from '../../types';
 import { analyzeTopologyGraph } from '../graphIntelligence';
-import { buildOmDiagnosticSummary } from '../omSummaryBuilder';
+import { buildEdgeDeviceOmSummary, buildOmDiagnosticSummary } from '../omSummaryBuilder';
 import {
   buildAlignedDataWithGaps,
   estimateTypicalStepMs,
   findClosestTimeIndex,
 } from '../uplotGapEngine';
 import {
+  buildSimulatedEdgeDeviceHistory,
   buildSimulatedSwitchHistory,
+  extractEdgeDeviceHistoryFromFrames,
   extractSwitchHistoryFromFrames,
+  fetchOnDemandEdgeDeviceHistory,
   fetchOnDemandSwitchHistory,
 } from '../zabbixHistoryFetcher';
 
@@ -295,5 +298,126 @@ describe('Fase 3 — uPlot Gap Engine, On-Demand Zabbix History & Resumo OM', ()
     expect(summary).toContain('PLC-MOAGEM-01');
     expect(summary).toContain('100M Half Mismatch');
     expect(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(summary)).toBe(false);
+  });
+
+  it('EdgeDeviceSideDrawer Engine: queries on-demand history for 1 Edge Device + parent switch port and generates 0-emoji Edge OM Summary', async () => {
+    mockGetDataSourceSrv.mockReset();
+    const parentSwitch = makeNode('SIM-SE01-A07-SW04', '10.250.10.47', 'access', 'ANEL-07');
+    const device: EdgeDevice = {
+      device_id: 'DEV-OTBO-105',
+      parent_node_id: parentSwitch.node_id,
+      switch_port: 'Fa0/3',
+      name: 'SIM-SE01-OTBO-105',
+      ip: '10.250.11.115',
+      device_type: 'PLC',
+      zabbix_host: 'SIM-SE01-OTBO-105',
+      speed_mbps: 100,
+      duplex: 'Half',
+      dep_nivel: 'porta',
+      in_maintenance: true,
+      acknowledged: true,
+    };
+
+    const t0 = 1_700_000_000_000;
+    const times = [t0, t0 + 60_000, t0 + 120_000];
+    const devRtt = makeMetricFrame('SIM-SE01-OTBO-105: ICMP response time', times, [0.0021, 0.0024, 0.0022]);
+    const devCustom = makeMetricFrame('SIM-SE01-OTBO-105: Scan time PLC ms', times, [11.2, 11.4, 11.1]);
+    const parentPortRx = makeMetricFrame(
+      'SIM-SE01-A07-SW04: Interface FastEthernet0/3(PLC OTBO-105): Bits received',
+      times,
+      [1_400_000, 1_550_000, 1_480_000]
+    );
+    const otherPortFrame = makeMetricFrame(
+      'SIM-SE01-A07-SW04: Interface FastEthernet0/9(OUTRO ATIVO): Bits received',
+      times,
+      [99_000_000, 99_000_000, 99_000_000]
+    );
+
+    const queryMock = jest
+      .fn()
+      .mockResolvedValue({ data: [devRtt, devCustom, parentPortRx, otherPortFrame] });
+    mockGetDataSourceSrv.mockReturnValue({
+      get: jest.fn().mockResolvedValue({ query: queryMock }),
+    });
+
+    const panelData: any = {
+      state: 'Done',
+      series: [],
+      timeRange: { from: { valueOf: () => t0 }, to: { valueOf: () => t0 + 120_000 } },
+      request: {
+        targets: [
+          {
+            refId: 'D',
+            datasource: { type: 'alexanderzobnin-zabbix-datasource', uid: 'zbx-1' },
+            host: { filter: '/.*/' },
+          },
+        ],
+      },
+    };
+
+    const bundle = await fetchOnDemandEdgeDeviceHistory({
+      device,
+      parentNode: parentSwitch,
+      panelData,
+      simulationPreset: 'off',
+    });
+
+    expect(queryMock).toHaveBeenCalledTimes(1);
+    const passedHostFilter = queryMock.mock.calls[0][0].targets[0].host.filter;
+    expect(passedHostFilter).toContain('SIM-SE01-OTBO-105');
+    expect(passedHostFilter).toContain('SIM-SE01-A07-SW04');
+    expect(bundle.source).toBe('ondemand_datasource');
+    expect(bundle.rttMs.map((p) => Number(p.value?.toFixed(1)))).toEqual([2.1, 2.4, 2.2]);
+    expect(bundle.portRxBps.map((p) => p.value)).toEqual([1_400_000, 1_550_000, 1_480_000]);
+    expect(bundle.customSeries).toHaveLength(1);
+    expect(bundle.customSeries[0].name).toBe('Scan time PLC ms');
+
+    // Testa também extractEdgeDeviceHistoryFromFrames isolado contra vazamento de outras portas/hosts
+    const isolated = extractEdgeDeviceHistoryFromFrames({
+      frames: [otherPortFrame],
+      device,
+      parentNode: parentSwitch,
+    });
+    expect(isolated.source).toBe('empty');
+    expect(isolated.portRxBps).toHaveLength(0);
+
+    // Simulador para ativo de borda DOWN gera corte para o uPlot
+    const simDown = buildSimulatedEdgeDeviceHistory({
+      device,
+      telemetry: { status: 'down', cableMovedSuspected: false },
+      fromMs: t0,
+      toMs: t0 + 36 * 60_000,
+    });
+    expect(simDown.pingStatus[simDown.pingStatus.length - 1].value).toBe(0);
+
+    // Resumo OM do Dispositivo de Borda: inclui switch pai, porta física, 100M Half Mismatch, Cabo movido?, OM, ACK e 0 emojis
+    const edgeOm = buildEdgeDeviceOmSummary({
+      salaId: 'sim-se01',
+      device,
+      parentNode: parentSwitch,
+      deviceTelemetry: {
+        status: 'up',
+        cableMovedSuspected: true,
+        inMaintenance: true,
+        acknowledged: true,
+        icmpSec: 0.0022,
+        icmpLoss: 0,
+        portRxBps: 1_480_000,
+        portTxBps: 620_000,
+        portErrors: 3,
+        customMetrics: [{ name: 'Scan time PLC', value: 11.1, unit: 'ms' }],
+      },
+      parentTelemetry: { status: 'up', ports: {} },
+    });
+
+    expect(edgeOm).toContain('[RESUMO DIAGNOSTICO BORDA OT - SIM-SE01]');
+    expect(edgeOm).toContain('SIM-SE01-OTBO-105');
+    expect(edgeOm).toContain('Porta Fisica: Fa0/3');
+    expect(edgeOm).toContain('EM MANUTENCAO (OM)');
+    expect(edgeOm).toContain('[RECONHECIDO / ACK]');
+    expect(edgeOm).toContain('100M HALF-DUPLEX MISMATCH');
+    expect(edgeOm).toContain('SUSPEITA DE CABO MOVIDO');
+    expect(edgeOm).toContain('Scan time PLC=11.1 ms');
+    expect(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(edgeOm)).toBe(false);
   });
 });

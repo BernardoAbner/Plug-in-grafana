@@ -10,6 +10,7 @@ import {
   CheckCircleIcon,
   EdgeDeviceIcon,
   HelpCircleIcon,
+  WrenchIcon,
   XCircleIcon,
 } from './icons/TopologyIcons';
 
@@ -17,6 +18,8 @@ export interface EdgeDeviceNodeData extends Record<string, unknown> {
   device: EdgeDevice;
   telemetry?: EdgeDeviceTelemetry;
   tokens: TopologyThemeTokens;
+  isSelected?: boolean;
+  onSelectDevice?: (deviceId: string) => void;
 }
 
 export type EdgeDeviceFlowNode = Node<EdgeDeviceNodeData, 'edgeDeviceNode'>;
@@ -24,21 +27,25 @@ export type EdgeDeviceFlowNode = Node<EdgeDeviceNodeData, 'edgeDeviceNode'>;
 const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 const EdgeDeviceNodeComponent: React.FC<NodeProps<EdgeDeviceFlowNode>> = ({ data }) => {
-  const { device, telemetry, tokens } = data;
+  const { device, telemetry, tokens, isSelected, onSelectDevice } = data;
   const status = telemetry?.status ?? 'nodata';
+  const inMaintenance = Boolean(telemetry?.inMaintenance || device.in_maintenance);
   const dupClass = classifyEdgeDeviceDuplex(device.speed_mbps, device.duplex);
   const isMismatch = dupClass === 'duplex_mismatch';
   const isLegacy10m = dupClass === 'legacy_10m_half' || dupClass === 'legacy_10m_full';
   const isCableMoved = Boolean(telemetry?.cableMovedSuspected);
 
-  const isCritical = status === 'down' || isMismatch;
-  const isWarning = !isCritical && (status === 'warning' || isCableMoved);
+  const isCritical = !inMaintenance && (status === 'down' || isMismatch);
+  const isWarning = !inMaintenance && !isCritical && (status === 'warning' || isCableMoved);
 
   let borderStyle = `1.5px solid ${tokens.nodeBorder}`;
   let accentColor = tokens.nodeIcon;
   let haloShadow = '';
 
-  if (isCritical) {
+  if (inMaintenance) {
+    borderStyle = `2px dashed ${tokens.blockedBorder}`;
+    accentColor = tokens.blocked;
+  } else if (isCritical) {
     borderStyle = `2px solid ${tokens.criticalBorder}`;
     accentColor = tokens.critical;
     if (tokens.criticalHalo !== 'none') {
@@ -66,13 +73,21 @@ const EdgeDeviceNodeComponent: React.FC<NodeProps<EdgeDeviceFlowNode>> = ({ data
     padding: 7px 10px 6px;
     background: ${tokens.surfaceElevated};
     border: ${borderStyle};
-    box-shadow: ${haloShadow}${tokens.nodeShadow};
+    box-shadow: ${isSelected
+      ? `0 0 0 3px color-mix(in srgb, ${tokens.valeAccent} 45%, transparent), ${haloShadow}${tokens.nodeShadow}`
+      : `${haloShadow}${tokens.nodeShadow}`};
     color: ${tokens.textPrimary};
     font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     user-select: none;
+    cursor: pointer;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+
+    &:hover {
+      border-color: ${tokens.valeAccent};
+    }
   `;
 
   const invisibleHandle: React.CSSProperties = {
@@ -90,7 +105,14 @@ const EdgeDeviceNodeComponent: React.FC<NodeProps<EdgeDeviceFlowNode>> = ({ data
     .join(' ');
 
   return (
-    <div className={cardClass}>
+    <div
+      className={cardClass}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelectDevice?.(device.device_id);
+      }}
+      title={`Abrir métricas e diagnóstico de ${device.name}`}
+    >
       <Handle type="target" id="top-t" position={Position.Top} style={invisibleHandle} />
       <Handle type="target" id="bottom-t" position={Position.Bottom} style={invisibleHandle} />
       <Handle type="target" id="left-t" position={Position.Left} style={invisibleHandle} />
@@ -98,7 +120,9 @@ const EdgeDeviceNodeComponent: React.FC<NodeProps<EdgeDeviceFlowNode>> = ({ data
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          {status === 'down' ? (
+          {inMaintenance ? (
+            <WrenchIcon size={14} color={tokens.blocked} />
+          ) : status === 'down' ? (
             <XCircleIcon size={15} color={tokens.critical} />
           ) : isWarning ? (
             <AlertTriangleIcon size={15} color={tokens.warning} />

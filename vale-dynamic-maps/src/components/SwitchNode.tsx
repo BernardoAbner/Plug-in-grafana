@@ -16,6 +16,7 @@ import {
   PlugIcon,
   RadioTowerIcon,
   RootCauseIcon,
+  WrenchIcon,
   XCircleIcon,
 } from './icons/TopologyIcons';
 
@@ -44,6 +45,7 @@ export interface SwitchNodeData extends Record<string, unknown> {
   isolatedRole?: 'target' | 'upstream' | 'downstream';
   isDimmed: boolean;
   onDrillToSala?: (targetSala: string) => void;
+  onOpenSideDrawer?: (nodeId: string) => void;
   onClickIncidentBadge?: (nodeId: string, rect: DOMRect) => void;
   onClickEdgeDevicesBadge?: (nodeId: string, rect: DOMRect) => void;
 }
@@ -81,6 +83,7 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     isolatedRole,
     isDimmed,
     onDrillToSala,
+    onOpenSideDrawer,
     onClickIncidentBadge,
     onClickEdgeDevicesBadge,
   } = data;
@@ -88,9 +91,11 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
   const { togglePin } = usePopoverActions();
 
   const status: OperationalStatus = telemetry?.status ?? 'nodata';
+  const inMaintenance = Boolean(telemetry?.inMaintenance || topologyNode.in_maintenance);
+  const isAcknowledged = Boolean(telemetry?.acknowledged || topologyNode.acknowledged);
   const isL1Alert = visualLayer === 'l1' && hasL1Issue;
-  const isCritical = isProbableCause || status === 'down';
-  const isWarning = !isCritical && (status === 'warning' || isL1Alert || isImpacted);
+  const isCritical = !inMaintenance && (isProbableCause || status === 'down');
+  const isWarning = !inMaintenance && !isCritical && (status === 'warning' || isL1Alert || isImpacted);
   const isAlarming = isCritical || isWarning;
   const isNoData = status === 'nodata';
   const isRepAlt = repAltPorts.length > 0;
@@ -107,7 +112,10 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
   let iconColor = tokens.nodeIcon;
   let alertHaloShadow = '';
 
-  if (isCritical) {
+  if (inMaintenance) {
+    borderStyle = `2px dashed ${tokens.blockedBorder}`;
+    iconColor = tokens.blocked;
+  } else if (isCritical) {
     borderStyle = `2px solid ${tokens.criticalBorder}`;
     iconColor = tokens.critical;
     if (tokens.criticalHalo !== 'none') {
@@ -309,11 +317,21 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
   };
 
   let leftContextBadge: React.ReactNode = null;
-  if (isProbableCause) {
+  if (inMaintenance) {
+    leftContextBadge = (
+      <span
+        className={contextPillClass(tokens.blocked, tokens.blockedBorder)}
+        title="Equipamento em Manutenção Programada (OM)"
+      >
+        <WrenchIcon size={15} />
+        OM
+      </span>
+    );
+  } else if (isProbableCause) {
     leftContextBadge = (
       <span className={contextPillClass(tokens.critical, tokens.critical)}>
         <RootCauseIcon size={16} />
-        RAIZ
+        {isAcknowledged ? 'RAIZ·ACK' : 'RAIZ'}
       </span>
     );
   } else if (isImpacted) {
@@ -321,6 +339,15 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
       <span className={contextPillClass(tokens.warning, tokens.warning)}>
         <ArrowDownRightIcon size={16} />
         IMP
+      </span>
+    );
+  } else if (isAlarming && isAcknowledged) {
+    leftContextBadge = (
+      <span
+        className={contextPillClass(tokens.textSecondary, tokens.surfaceBorderStrong)}
+        title="Alerta reconhecido pelo turno (Ack)"
+      >
+        ACK
       </span>
     );
   } else if (isNoData) {
@@ -413,7 +440,11 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
             aria-label={`Ver detalhes de ${topologyNode.label || topologyNode.hostname}`}
             onClick={(e) => {
               e.stopPropagation();
-              togglePin(nodePopoverId, e.currentTarget.getBoundingClientRect());
+              if (onOpenSideDrawer) {
+                onOpenSideDrawer(topologyNode.node_id);
+              } else {
+                togglePin(nodePopoverId, e.currentTarget.getBoundingClientRect());
+              }
             }}
           >
             {renderEquipmentIcon(topologyNode.role, iconColor)}

@@ -43,6 +43,7 @@ import {
   RouteIcon,
   SearchIcon,
   SignalIcon,
+  WrenchIcon,
   XCircleIcon,
 } from './icons/TopologyIcons';
 
@@ -63,9 +64,11 @@ interface SwitchSideDrawerProps {
   replaceVariables?: (value: string) => string;
   tokens: TopologyThemeTokens;
   canIsolatePath: boolean;
+  lastUpdatedMs?: number;
   onIsolatePath: (nodeId: string) => void;
   onOpenEdgeTopology: (nodeId: string) => void;
   onSelectSwitch: (nodeId: string) => void;
+  onSelectEdgeDevice?: (deviceId: string) => void;
   onClose: () => void;
 }
 
@@ -155,9 +158,11 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
   replaceVariables,
   tokens,
   canIsolatePath,
+  lastUpdatedMs,
   onIsolatePath,
   onOpenEdgeTopology,
   onSelectSwitch,
+  onSelectEdgeDevice,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<DrawerTab>('health');
@@ -171,6 +176,8 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
   const nodeMap = useMemo(() => new Map(allNodes.map((n) => [n.node_id, n])), [allNodes]);
   const tel = byNodeId[node.node_id];
   const status = tel?.status ?? 'nodata';
+  const inMaint = Boolean(tel?.inMaintenance || node.in_maintenance);
+  const isAck = Boolean(tel?.acknowledged || node.acknowledged);
   const isProbableCause = graphAnalysis.probableCauseMap[node.node_id] !== undefined;
   const impactedCount = graphAnalysis.probableCauseMap[node.node_id] ?? 0;
   const impactedById = graphAnalysis.impactedByMap[node.node_id];
@@ -259,7 +266,9 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
   }, [switchDrilldownUrl, node.hostname, node.ip, salaId, replaceVariables]);
 
   const accent =
-    isProbableCause || status === 'down'
+    inMaint
+      ? tokens.blocked
+      : isProbableCause || status === 'down'
       ? tokens.critical
       : status === 'warning' || Boolean(impactedByNode)
       ? tokens.warning
@@ -269,7 +278,9 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
       ? tokens.ok
       : tokens.nodata;
 
-  const statusLabel = isProbableCause
+  const statusLabel = inMaint
+    ? 'EM MANUTENÇÃO (OM)'
+    : isProbableCause
     ? 'CAUSA PROVÁVEL (RAIZ)'
     : status === 'down'
     ? 'FORA (OFFLINE)'
@@ -278,6 +289,21 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
     : status === 'up'
     ? 'OPERACIONAL (OK)'
     : 'SEM DADOS';
+
+  const switchL1Summary = useMemo(() => {
+    let totalErrors = 0;
+    let halfDuplexLinks = 0;
+    for (const e of myEdges) {
+      const et = byEdgeId[e.edge_id];
+      if (et) {
+        totalErrors += et.totalErrors ?? 0;
+        if (et.isHalfDuplex) {
+          halfDuplexLinks += 1;
+        }
+      }
+    }
+    return { totalErrors, halfDuplexLinks };
+  }, [myEdges, byEdgeId]);
 
   const portOptions = useMemo(() => {
     const opts: Array<{ key: string; label: string }> = [
@@ -395,9 +421,10 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
   }, [myDevices, byDeviceId, edgeFilter, edgeSearch]);
 
   const drawerClass = css`
-    width: 420px;
+    width: 444px;
     max-width: 92vw;
     height: 100%;
+    margin-left: auto;
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
@@ -548,7 +575,9 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
               border: `1px solid color-mix(in srgb, ${accent} 48%, transparent)`,
             }}
           >
-            {isProbableCause ? (
+            {inMaint ? (
+              <WrenchIcon size={12} />
+            ) : isProbableCause ? (
               <RootCauseIcon size={12} />
             ) : status === 'down' ? (
               <XCircleIcon size={12} />
@@ -559,7 +588,7 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
             ) : (
               <HelpCircleIcon size={12} />
             )}
-            <span>{statusLabel}</span>
+            <span>{statusLabel}{isAck ? ' · ACK' : ''}</span>
           </span>
 
           <span style={{ fontSize: 11, color: tokens.textMuted, fontFamily: MONO_FONT }}>
@@ -765,13 +794,42 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
               </div>
             )}
 
-            {/* 4 KPI Cards de Saúde */}
+            {/* 6 KPI Cards Completos de Saúde + Bloco de Inventário/Governança */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 6 }}>
+              <div className={kpiBoxClass}>
+                <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
+                  Ping ICMP / Perda
+                </span>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 800,
+                    fontFamily: MONO_FONT,
+                    color: tel?.icmpPing === 0 ? tokens.critical : tokens.textPrimary,
+                  }}
+                >
+                  {tel?.icmpPing === 0 ? 'DOWN (0)' : tel?.icmpPing !== undefined ? 'UP (1)' : 'N/D'}
+                  {' · '}
+                  <span style={{ color: (tel?.icmpLoss ?? 0) > 0 ? tokens.warning : tokens.textSecondary }}>
+                    {tel?.icmpLoss !== undefined ? `${tel.icmpLoss.toFixed(0)}% perda` : '—'}
+                  </span>
+                </span>
+              </div>
+
+              <div className={kpiBoxClass}>
+                <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
+                  Latência RTT
+                </span>
+                <span style={{ fontSize: 12.5, fontWeight: 800, fontFamily: MONO_FONT, color: tokens.textPrimary }}>
+                  {tel?.icmpSec !== undefined ? `${(tel.icmpSec * 1000).toFixed(1)} ms` : '—'}
+                </span>
+              </div>
+
               <div className={kpiBoxClass}>
                 <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
                   CPU / Memória
                 </span>
-                <span style={{ fontSize: 13, fontWeight: 800, fontFamily: MONO_FONT, color: tokens.textPrimary }}>
+                <span style={{ fontSize: 12.5, fontWeight: 800, fontFamily: MONO_FONT, color: tokens.textPrimary }}>
                   {tel?.cpuUtil !== undefined ? `${tel.cpuUtil.toFixed(0)}%` : '—'}
                   {' / '}
                   {tel?.memUtil !== undefined ? `${tel.memUtil.toFixed(0)}%` : '—'}
@@ -784,7 +842,7 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
                 </span>
                 <span
                   style={{
-                    fontSize: 13,
+                    fontSize: 12.5,
                     fontWeight: 800,
                     fontFamily: MONO_FONT,
                     color: (tel?.temperature ?? 0) >= 65 ? tokens.warning : tokens.textPrimary,
@@ -796,27 +854,79 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
 
               <div className={kpiBoxClass}>
                 <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
-                  RTT / Perda ICMP
+                  SNMP & Uptime
                 </span>
-                <span style={{ fontSize: 13, fontWeight: 800, fontFamily: MONO_FONT, color: tokens.textPrimary }}>
-                  {tel?.icmpSec !== undefined ? `${(tel.icmpSec * 1000).toFixed(1)} ms` : '—'}
-                  {' · '}
-                  <span style={{ color: (tel?.icmpLoss ?? 0) > 0 ? tokens.warning : tokens.textSecondary }}>
-                    {tel?.icmpLoss !== undefined ? `${tel.icmpLoss.toFixed(0)}%` : '—'}
-                  </span>
+                <span style={{ fontSize: 12, fontWeight: 800, fontFamily: MONO_FONT, color: tokens.textPrimary }}>
+                  {tel?.snmpAvailable === 0 ? 'SNMP Indisp.' : 'SNMP OK'} · {formatUptime(tel?.uptimeSec)}
                 </span>
               </div>
 
               <div className={kpiBoxClass}>
                 <span style={{ fontSize: 9.5, fontWeight: 700, color: tokens.textMuted, textTransform: 'uppercase' }}>
-                  {tel?.rfRssi !== undefined ? 'Sinal RF (RSSI/SNR)' : 'SNMP / Portas REP'}
+                  {tel?.rfRssi !== undefined ? 'Sinal RF (RSSI/SNR)' : 'Saúde L1 & REP'}
                 </span>
-                <span style={{ fontSize: 12.5, fontWeight: 800, fontFamily: MONO_FONT, color: tokens.textPrimary }}>
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 800,
+                    fontFamily: MONO_FONT,
+                    color:
+                      switchL1Summary.halfDuplexLinks > 0
+                        ? tokens.critical
+                        : switchL1Summary.totalErrors > 0
+                        ? tokens.warning
+                        : tokens.textPrimary,
+                  }}
+                >
                   {tel?.rfRssi !== undefined
                     ? `${tel.rfRssi} dBm / ${tel.rfSnr ?? '—'} dB`
-                    : `${tel?.snmpAvailable === 0 ? 'SNMP Indisp.' : 'SNMP OK'}${
-                        repAltPorts.length > 0 ? ` · REP ${repAltPorts.join(',')}` : ''
+                    : `CRC ${switchL1Summary.totalErrors}${
+                        switchL1Summary.halfDuplexLinks > 0
+                          ? ` · ${switchL1Summary.halfDuplexLinks} Half`
+                          : repAltPorts.length > 0
+                          ? ` · REP ${repAltPorts.join(',')}`
+                          : ''
                       }`}
+                </span>
+              </div>
+            </div>
+
+            <div
+              style={{
+                padding: '7px 9px',
+                borderRadius: 7,
+                background: tokens.surfaceBg,
+                border: `1px solid ${tokens.surfaceBorder}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 3,
+                fontSize: 10.5,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: tokens.textMuted }}>Host Zabbix / Match:</span>
+                <span style={{ fontFamily: MONO_FONT, fontWeight: 700, color: tokens.textPrimary }}>
+                  {node.hostname} ({tel?.matchedBy ? `via ${tel.matchedBy}` : 'sem série'})
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: tokens.textMuted }}>Enlaces / Ativos Borda:</span>
+                <span style={{ fontFamily: MONO_FONT, fontWeight: 700, color: tokens.textPrimary }}>
+                  {myEdges.length} enlaces · {myDevices.length} ativos ({edgeStats.down} fora)
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ color: tokens.textMuted }}>Baseline / Revisão:</span>
+                <span
+                  style={{
+                    fontWeight: 700,
+                    color: node.review_status === 'pending' ? tokens.warning : tokens.textSecondary,
+                  }}
+                >
+                  {node.review_status === 'pending' ? 'Revisão Pendente (Novo)' : 'Topologia Confirmada'}
+                  {lastUpdatedMs
+                    ? ` · ${new Date(lastUpdatedMs).toTimeString().slice(0, 8)}`
+                    : ''}
                 </span>
               </div>
             </div>
@@ -1039,6 +1149,7 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
                       >
                         <span>
                           RX {formatEdgeBps(eTel?.rxBps)} · TX {formatEdgeBps(eTel?.txBps)}
+                          {eTel?.trafficFromPeerFallback ? ' (via ponta remota)' : ''}
                         </span>
                         {(eTel?.totalErrors ?? 0) > 0 && (
                           <span style={{ color: tokens.warning, fontWeight: 700 }}>
@@ -1245,6 +1356,16 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
                     return (
                       <div
                         key={dev.device_id}
+                        onClick={
+                          onSelectEdgeDevice
+                            ? () => onSelectEdgeDevice(dev.device_id)
+                            : undefined
+                        }
+                        title={
+                          onSelectEdgeDevice
+                            ? `Abrir métricas e gráficos de ${dev.name} no painel lateral`
+                            : undefined
+                        }
                         style={{
                           display: 'flex',
                           alignItems: 'center',
@@ -1260,6 +1381,7 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
                               ? `color-mix(in srgb, ${tokens.warning} 48%, ${tokens.surfaceBorder})`
                               : tokens.surfaceBorder
                           }`,
+                          cursor: onSelectEdgeDevice ? 'pointer' : 'default',
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>

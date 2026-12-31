@@ -314,3 +314,15 @@ export const SidebarPanelIcon: React.FC<IconProps> = ({ size = 14, color, classN
     <line x1="15" y1="3" x2="15" y2="21" />
   </svg>
 );
+
+export const WrenchIcon: React.FC<IconProps> = ({ size = 14, color, className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z" />
+  </svg>
+);
+
+export const ChevronLeftIcon: React.FC<IconProps> = ({ size = 13, color, className, style }) => (
+  <svg {...baseProps(size, color, className, style)}>
+    <path d="m15 18-6-6 6-6" />
+  </svg>
+);

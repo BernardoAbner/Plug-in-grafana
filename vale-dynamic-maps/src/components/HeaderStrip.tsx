@@ -21,6 +21,7 @@ import {
   SearchIcon,
   SunIcon,
   UnlockIcon,
+  WrenchIcon,
 } from './icons/TopologyIcons';
 
 export interface RingSummary {
@@ -34,6 +35,7 @@ export interface HeaderStats {
   switchesOk: number;
   switchesDown: number;
   switchesWarning: number;
+  switchesMaintenance?: number;
   switchesNoData: number;
   switchesTotal: number;
   ringsOpen: number;
@@ -52,6 +54,7 @@ interface HeaderStripProps {
   breadcrumbItems: BreadcrumbItem[];
   stats: HeaderStats;
   lastUpdatedMs?: number;
+  hasQueryError?: boolean;
   rings: RingSummary[];
   activeRing: string | null;
   focusedNodeLabel: string | null;
@@ -83,16 +86,24 @@ const LAYER_OPTIONS: Array<{ id: VisualLayer; label: string }> = [
   { id: 'traffic', label: 'Tráfego' },
 ];
 
-function formatClock(ms: number | undefined): { label: string; isStale: boolean } {
+function formatClock(
+  ms: number | undefined,
+  nowMs: number
+): { label: string; isStale: boolean; isCriticalStale: boolean; ageMinutes: number } {
   if (!ms || !Number.isFinite(ms)) {
-    return { label: '--:--:--', isStale: false };
+    return { label: '--:--:--', isStale: false, isCriticalStale: false, ageMinutes: 0 };
   }
   const d = new Date(ms);
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   const ss = String(d.getSeconds()).padStart(2, '0');
-  const ageMin = (Date.now() - ms) / 60_000;
-  return { label: `${hh}:${mm}:${ss}`, isStale: ageMin > 5 };
+  const ageMinutes = Math.max(0, Math.floor((nowMs - ms) / 60_000));
+  return {
+    label: `${hh}:${mm}:${ss}`,
+    isStale: ageMinutes >= 5,
+    isCriticalStale: ageMinutes >= 15,
+    ageMinutes,
+  };
 }
 
 export const HeaderStrip: React.FC<HeaderStripProps> = ({
@@ -102,6 +113,7 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
   breadcrumbItems,
   stats,
   lastUpdatedMs,
+  hasQueryError = false,
   rings,
   activeRing,
   focusedNodeLabel,
@@ -131,8 +143,21 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
+  const [nowTickMs, setNowTickMs] = useState(() => Date.now());
 
-  const clockInfo = formatClock(lastUpdatedMs);
+  // Reavalia staleness a cada 15s para nunca congelar "verde" silenciosamente em telões 24x7
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTickMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const clockInfo = formatClock(lastUpdatedMs, nowTickMs);
+  const clockAlertColor =
+    hasQueryError || clockInfo.isCriticalStale
+      ? tokens.critical
+      : clockInfo.isStale
+      ? tokens.warning
+      : undefined;
 
   // Atalho global Ctrl+K / Cmd+K foca o campo de busca (entrando em switches e borda)
   useEffect(() => {
@@ -261,10 +286,14 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
     align-items: center;
     gap: 4px;
     font-size: 11px;
-    font-weight: 600;
+    font-weight: ${clockAlertColor ? 700 : 600};
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-variant-numeric: tabular-nums;
-    color: ${clockInfo.isStale ? tokens.warning : tokens.textMuted};
+    color: ${clockAlertColor ?? tokens.textMuted};
+    padding: ${clockAlertColor ? '2px 7px' : '0'};
+    border-radius: 5px;
+    background: ${clockAlertColor ? `color-mix(in srgb, ${clockAlertColor} 14%, transparent)` : 'transparent'};
+    border: ${clockAlertColor ? `1px solid color-mix(in srgb, ${clockAlertColor} 48%, transparent)` : 'none'};
     white-space: nowrap;
     flex-shrink: 0;
   `;
@@ -592,14 +621,23 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
 
           <span
             className={clockClass}
+            data-stale={clockInfo.isStale || hasQueryError ? 'true' : 'false'}
             title={
-              clockInfo.isStale
-                ? `Telemetria defasada (última atualização ${clockInfo.label})`
+              hasQueryError
+                ? `Erro na última consulta ao datasource (último dado válido ${clockInfo.label})`
+                : clockInfo.isStale
+                ? `Telemetria defasada há ${clockInfo.ageMinutes} min (última atualização ${clockInfo.label})`
                 : `Última atualização de telemetria: ${clockInfo.label}`
             }
           >
-            <ClockIcon size={12} />
-            <span>{clockInfo.label}</span>
+            {clockAlertColor ? <AlertTriangleIcon size={12} /> : <ClockIcon size={12} />}
+            <span>
+              {hasQueryError
+                ? `Erro coleta · ${clockInfo.label}`
+                : clockInfo.isStale
+                ? `Defasado há ${clockInfo.ageMinutes}m (${clockInfo.label})`
+                : clockInfo.label}
+            </span>
           </span>
         </div>
 
@@ -636,6 +674,20 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
             {stats.l1Errors > 0 && (
               <span style={{ color: tokens.warning, fontWeight: 700 }}>· {stats.l1Errors} L1</span>
             )}
+            {(stats.switchesMaintenance ?? 0) > 0 && (
+              <span
+                style={{
+                  color: tokens.blocked,
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 2,
+                }}
+                title="Equipamento(s) em Manutenção Programada (OM)"
+              >
+                · <WrenchIcon size={10} /> {stats.switchesMaintenance} OM
+              </span>
+            )}
             {stats.switchesNoData > 0 && (
               <span style={{ color: tokens.nodata }}>· {stats.switchesNoData} N/D</span>
             )}
@@ -668,16 +720,27 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
             type="button"
             data-vale-popover-trigger="header-edge-devices"
             className={statusCounterBtnClass(isEdgeDevicesSummaryOpen)}
+            disabled={stats.edgeDevicesTotal === 0}
             onClick={() => {
-              if (edgeSummaryBtnRef.current) {
+              if (stats.edgeDevicesTotal > 0 && edgeSummaryBtnRef.current) {
                 onToggleEdgeDevicesSummary?.(edgeSummaryBtnRef.current.getBoundingClientRect());
               }
             }}
-            title="Abrir resumo global de dispositivos de borda da sala"
+            title={
+              stats.edgeDevicesTotal === 0
+                ? 'Nenhum dispositivo de borda cadastrado nesta sala'
+                : 'Abrir resumo global de dispositivos de borda da sala'
+            }
+            style={{
+              opacity: stats.edgeDevicesTotal === 0 ? 0.65 : 1,
+              cursor: stats.edgeDevicesTotal === 0 ? 'default' : 'pointer',
+            }}
           >
             <span>Borda</span>
             <strong style={{ color: tokens.textPrimary }}>
-              {stats.edgeDevicesOk}/{stats.edgeDevicesTotal}
+              {stats.edgeDevicesTotal === 0
+                ? '0'
+                : `${stats.edgeDevicesOk}/${stats.edgeDevicesTotal}`}
             </strong>
           </button>
         </div>

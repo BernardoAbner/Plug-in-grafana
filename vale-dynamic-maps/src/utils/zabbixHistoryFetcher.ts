@@ -2,6 +2,8 @@ import type { DataFrame, PanelData } from '@grafana/data';
 import { getDataSourceSrv } from '@grafana/runtime';
 import {
   DEFAULT_ZABBIX_PATTERNS,
+  EdgeDevice,
+  EdgeDeviceTelemetry,
   SimulationPreset,
   SwitchTelemetry,
   TopologyEdge,
@@ -15,6 +17,22 @@ export interface PortTrafficHistory {
   portNormalized: string;
   rxBps: TimeValuePoint[];
   txBps: TimeValuePoint[];
+}
+
+export interface EdgeDeviceCustomHistorySeries {
+  name: string;
+  points: TimeValuePoint[];
+}
+
+export interface EdgeDeviceHistoryBundle {
+  deviceId: string;
+  source: 'ondemand_datasource' | 'panel_series' | 'simulated' | 'empty';
+  pingStatus: TimeValuePoint[];
+  rttMs: TimeValuePoint[];
+  lossPct: TimeValuePoint[];
+  portRxBps: TimeValuePoint[];
+  portTxBps: TimeValuePoint[];
+  customSeries: EdgeDeviceCustomHistorySeries[];
 }
 
 export interface SwitchHistoryBundle {
@@ -554,6 +572,350 @@ export async function fetchOnDemandSwitchHistory(params: {
     frames: panelData.series,
     node,
     edges,
+    patterns,
+  });
+}
+
+/**
+ * Extrai histórico temporal de um Dispositivo de Borda (ICMP/RTT/Perda + métricas customizadas do ativo
+ * + tráfego físico da sua porta `switch_port` no switch pai).
+ */
+export function extractEdgeDeviceHistoryFromFrames(params: {
+  frames: DataFrame[];
+  device: EdgeDevice;
+  parentNode?: TopologyNode;
+  patterns?: Partial<ZabbixPatternOptions>;
+}): EdgeDeviceHistoryBundle {
+  const { frames, device, parentNode, patterns: customPatterns } = params;
+  const patterns: ZabbixPatternOptions = { ...DEFAULT_ZABBIX_PATTERNS, ...(customPatterns ?? {}) };
+
+  const rx = {
+    ping: compileRegex(patterns.pingPattern),
+    loss: compileRegex(patterns.lossPattern),
+    rtt: compileRegex(patterns.rttPattern),
+    rxBits: compileRegex(patterns.rxPattern),
+    txBits: compileRegex(patterns.txPattern),
+  };
+
+  const devHostLower = (device.zabbix_host || device.name || '').trim().toLowerCase();
+  const devIpLower = (device.ip || '').trim().toLowerCase();
+  const parentHostLower = (parentNode?.hostname || '').trim().toLowerCase();
+  const parentIpLower = (parentNode?.ip || '').trim().toLowerCase();
+  const targetPortNorm = device.switch_port ? normalizeInterfaceName(device.switch_port) : '';
+
+  const bundle: EdgeDeviceHistoryBundle = {
+    deviceId: device.device_id,
+    source: 'empty',
+    pingStatus: [],
+    rttMs: [],
+    lossPct: [],
+    portRxBps: [],
+    portTxBps: [],
+    customSeries: [],
+  };
+
+  let matchedCount = 0;
+
+  for (const frame of frames) {
+    if (!frame || frame.length === 0 || isTopologyTableFrame(frame)) {
+      continue;
+    }
+    const timeField = frame.fields.find(
+      (f) => f.type === 'time' || f.name.toLowerCase() === 'time' || f.name.toLowerCase() === 'timestamp'
+    );
+    if (!timeField || timeField.values.length < 2) {
+      continue;
+    }
+
+    for (const field of frame.fields) {
+      if (field === timeField || field.type !== 'number') {
+        continue;
+      }
+      const lowerName = field.name.toLowerCase();
+      if (lowerName === 'time' || lowerName === 'timestamp') {
+        continue;
+      }
+
+      const labels: Record<string, string> = {};
+      if (field.labels) {
+        for (const [k, v] of Object.entries(field.labels)) {
+          labels[k.toLowerCase()] = String(v);
+        }
+      }
+
+      const rawDisplay = (
+        field.config?.displayNameFromDS ||
+        field.config?.displayName ||
+        frame.name ||
+        field.name ||
+        ''
+      )
+        .replace(/\s*\[(avg|min|max)\]\s*$/i, '')
+        .trim();
+
+      let hostCandidate = labels.host || labels.hostname || labels.instance || '';
+      let metricName = labels.item || labels.metric || rawDisplay;
+
+      if (!hostCandidate && rawDisplay.includes(':')) {
+        const idx = rawDisplay.indexOf(':');
+        const left = rawDisplay.slice(0, idx).trim();
+        const right = rawDisplay.slice(idx + 1).trim();
+        if (left && right && !/^interface\b/i.test(left)) {
+          hostCandidate = left;
+          metricName = right;
+        }
+      }
+
+      const candLower = hostCandidate.toLowerCase();
+      const fullLower = `${hostCandidate} ${metricName} ${frame.name ?? ''}`.toLowerCase();
+
+      const isDevMatch = candLower
+        ? (devHostLower && candLower === devHostLower) || (devIpLower && candLower === devIpLower)
+        : (devHostLower && fullLower.includes(devHostLower)) ||
+          (devIpLower && fullLower.includes(devIpLower));
+
+      const isParentMatch =
+        targetPortNorm !== '' &&
+        (candLower
+          ? (parentHostLower && candLower === parentHostLower) ||
+            (parentIpLower && candLower === parentIpLower)
+          : (parentHostLower && fullLower.includes(parentHostLower)) ||
+            (parentIpLower && fullLower.includes(parentIpLower)));
+
+      if (!isDevMatch && !isParentMatch) {
+        continue;
+      }
+
+      const pts: TimeValuePoint[] = [];
+      const len = Math.min(timeField.values.length, field.values.length);
+      for (let i = 0; i < len; i++) {
+        const rawT = Number(timeField.values[i]);
+        if (!Number.isFinite(rawT) || rawT <= 0) {
+          continue;
+        }
+        const timeMs = rawT < 10_000_000_000 ? rawT * 1000 : rawT;
+        const rawV = field.values[i];
+        const val =
+          rawV === null || rawV === undefined || rawV === '' || Number.isNaN(Number(rawV))
+            ? null
+            : Number(rawV);
+        pts.push({ timeMs, value: val });
+      }
+
+      if (pts.length < 2) {
+        continue;
+      }
+
+      if (isParentMatch) {
+        const ifaceNorm = extractInterfaceFromMetricName(metricName);
+        if (ifaceNorm && interfacesMatch(ifaceNorm, targetPortNorm)) {
+          if (rx.rxBits?.test(metricName) && bundle.portRxBps.length === 0) {
+            bundle.portRxBps = pts;
+            matchedCount += 1;
+          } else if (rx.txBits?.test(metricName) && bundle.portTxBps.length === 0) {
+            bundle.portTxBps = pts;
+            matchedCount += 1;
+          }
+        }
+        continue;
+      }
+
+      if (rx.rtt?.test(metricName) && bundle.rttMs.length === 0) {
+        const maxVal = Math.max(...pts.map((p) => p.value ?? 0));
+        const scale = maxVal > 0 && maxVal < 15 ? 1000 : 1;
+        bundle.rttMs = pts.map((p) => ({
+          timeMs: p.timeMs,
+          value: p.value !== null ? p.value * scale : null,
+        }));
+        matchedCount += 1;
+      } else if (rx.loss?.test(metricName) && bundle.lossPct.length === 0) {
+        bundle.lossPct = pts;
+        matchedCount += 1;
+      } else if (rx.ping?.test(metricName) && bundle.pingStatus.length === 0) {
+        bundle.pingStatus = pts;
+        matchedCount += 1;
+      } else if (
+        !extractInterfaceFromMetricName(metricName) &&
+        bundle.customSeries.length < 4
+      ) {
+        bundle.customSeries.push({ name: metricName, points: pts });
+        matchedCount += 1;
+      }
+    }
+  }
+
+  if (matchedCount > 0) {
+    bundle.source = 'panel_series';
+  }
+  return bundle;
+}
+
+export function buildSimulatedEdgeDeviceHistory(params: {
+  device: EdgeDevice;
+  telemetry?: EdgeDeviceTelemetry;
+  fromMs: number;
+  toMs: number;
+}): EdgeDeviceHistoryBundle {
+  const { device, telemetry, fromMs, toMs } = params;
+  const seed = hashSeed(device.device_id);
+  const spanMs = Math.max(15 * 60_000, toMs - fromMs);
+  const numSamples = 36;
+  const stepMs = Math.floor(spanMs / numSamples);
+  const startMs = toMs - stepMs * numSamples;
+
+  const isDown = telemetry?.status === 'down';
+  const is10m = device.speed_mbps > 0 && device.speed_mbps <= 10;
+  const baseRttMs =
+    telemetry?.icmpSec !== undefined ? telemetry.icmpSec * 1000 : 2.3 + (seed % 6) * 0.55;
+  const basePortRx = telemetry?.portRxBps ?? (is10m ? 52_000 : 1_650_000);
+  const basePortTx = telemetry?.portTxBps ?? (is10m ? 34_000 : 720_000);
+
+  const pingStatus: TimeValuePoint[] = [];
+  const rttMs: TimeValuePoint[] = [];
+  const lossPct: TimeValuePoint[] = [];
+  const portRxBps: TimeValuePoint[] = [];
+  const portTxBps: TimeValuePoint[] = [];
+
+  const cutoffIdx = isDown ? Math.floor(numSamples * 0.68) : numSamples + 1;
+
+  for (let i = 0; i <= numSamples; i++) {
+    const t = startMs + i * stepMs;
+    const wave = Math.sin((i + (seed % 9)) * 0.42);
+    const wave2 = Math.cos((i + (seed % 6)) * 0.35);
+
+    if (i > cutoffIdx) {
+      pingStatus.push({ timeMs: t, value: 0 });
+      lossPct.push({ timeMs: t, value: 100 });
+      continue;
+    }
+
+    pingStatus.push({ timeMs: t, value: 1 });
+    if (!is10m || telemetry?.icmpPing !== undefined) {
+      rttMs.push({
+        timeMs: t,
+        value: Math.max(0.5, Number((baseRttMs + Math.abs(wave) * 0.95).toFixed(2))),
+      });
+      lossPct.push({ timeMs: t, value: 0 });
+    }
+    portRxBps.push({
+      timeMs: t,
+      value: Math.max(0, Math.round(basePortRx * (1 + 0.2 * wave))),
+    });
+    portTxBps.push({
+      timeMs: t,
+      value: Math.max(0, Math.round(basePortTx * (1 + 0.18 * wave2))),
+    });
+  }
+
+  return {
+    deviceId: device.device_id,
+    source: 'simulated',
+    pingStatus,
+    rttMs,
+    lossPct,
+    portRxBps,
+    portTxBps,
+    customSeries: [],
+  };
+}
+
+/**
+ * Consulta histórica sob demanda via `getDataSourceSrv()` APENAS para 1 dispositivo de borda
+ * (e a sua porta dedicada no switch pai), protegendo o TimescaleDB.
+ */
+export async function fetchOnDemandEdgeDeviceHistory(params: {
+  device: EdgeDevice;
+  parentNode?: TopologyNode;
+  panelData: PanelData;
+  telemetry?: EdgeDeviceTelemetry;
+  patterns?: Partial<ZabbixPatternOptions>;
+  simulationPreset?: SimulationPreset;
+}): Promise<EdgeDeviceHistoryBundle> {
+  const { device, parentNode, panelData, telemetry, patterns, simulationPreset = 'off' } = params;
+  const toMs = panelData.timeRange?.to?.valueOf?.() ?? Date.now();
+  const fromMs = panelData.timeRange?.from?.valueOf?.() ?? toMs - 60 * 60_000;
+
+  if (simulationPreset && simulationPreset !== 'off') {
+    return buildSimulatedEdgeDeviceHistory({ device, telemetry, fromMs, toMs });
+  }
+
+  const rawTargets = (panelData.request?.targets ?? []) as Array<Record<string, any>>;
+  const zabbixTarget = rawTargets.find((t) => {
+    if (!t || t.hide) {
+      return false;
+    }
+    const dsType = String(t.datasource?.type ?? '').toLowerCase();
+    return (
+      dsType.includes('zabbix') ||
+      (dsType !== '' && !dsType.includes('infinity') && t.host !== undefined)
+    );
+  });
+
+  if (zabbixTarget && zabbixTarget.datasource) {
+    try {
+      const ds = await getDataSourceSrv().get(zabbixTarget.datasource);
+      if (ds && typeof ds.query === 'function') {
+        const hostCandidates = [
+          device.zabbix_host,
+          device.name,
+          device.ip,
+          parentNode?.hostname,
+          parentNode?.ip,
+        ]
+          .map((s) => (s || '').trim())
+          .filter(Boolean)
+          .map(escapeRegexLiteral);
+
+        const uniqueCandidates = Array.from(new Set(hostCandidates));
+        const hostRegex =
+          uniqueCandidates.length > 1
+            ? `/^(${uniqueCandidates.join('|')})$/`
+            : uniqueCandidates.length === 1
+            ? `/^${uniqueCandidates[0]}$/`
+            : device.name;
+
+        const scopedTarget = {
+          ...zabbixTarget,
+          refId: 'DRAWER_EDGE_ONDEMAND',
+          resultFormat: 'time_series',
+          host:
+            typeof zabbixTarget.host === 'object' && zabbixTarget.host !== null
+              ? { ...zabbixTarget.host, filter: hostRegex }
+              : { filter: hostRegex },
+        };
+
+        const req = {
+          ...(panelData.request ?? {}),
+          requestId: `vale-topology-edge-drawer-${device.device_id}-${Date.now()}`,
+          range: panelData.timeRange,
+          targets: [scopedTarget],
+          maxDataPoints: 180,
+        };
+
+        const resp = await unwrapQueryResponse(ds.query(req as any));
+        const frames = (resp.data ?? []).filter((f): f is DataFrame => Boolean(f && f.fields));
+        if (frames.length > 0) {
+          const extracted = extractEdgeDeviceHistoryFromFrames({
+            frames,
+            device,
+            parentNode,
+            patterns,
+          });
+          if (extracted.source !== 'empty') {
+            extracted.source = 'ondemand_datasource';
+            return extracted;
+          }
+        }
+      }
+    } catch {
+      // Fallback para séries carregadas no painel
+    }
+  }
+
+  return extractEdgeDeviceHistoryFromFrames({
+    frames: panelData.series,
+    device,
+    parentNode,
     patterns,
   });
 }
