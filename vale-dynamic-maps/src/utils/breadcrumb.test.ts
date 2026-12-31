@@ -128,10 +128,23 @@ describe('breadcrumb & dynamic topology title resolution', () => {
     expect(resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-dc01' })).toEqual(['sim-dc01']);
     expect(resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-se10' })).toEqual(['sim-se10']);
 
-    // Quando o operador navega via URL de drill-through (?from=sim-se08), preserva o ancestral real
+    // Bloqueia tokens reservados de tempo do Grafana (ex.: "now-15m" do Time Picker)
     expect(
-      resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-mq11', urlFromParam: 'sim-se08' })
-    ).toEqual(['sim-se08', 'sim-mq11']);
+      resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-se06', urlFromParam: 'now-15m' })
+    ).toEqual(['sim-se06']);
+
+    // Quando o operador navega via URL de drill-through (?valeFrom=sim-se06), preserva o ancestral real
+    // mesmo em múltiplos renders consecutivos (redirect de slug ou refresh de 30s do Grafana!)
+    expect(
+      resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-mq12', urlFromParam: 'sim-se06' })
+    ).toEqual(['sim-se06', 'sim-mq12']);
+    expect(resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-mq12' })).toEqual([
+      'sim-se06',
+      'sim-mq12',
+    ]);
+
+    // Mas se abrir qualquer OUTRO dashboard pela pasta (ex.: sim-dc01), descarta a trilha anterior na hora!
+    expect(resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-dc01' })).toEqual(['sim-dc01']);
 
     // Ou quando disparou markPendingDrillThrough no clique do portal de um switch
     markPendingDrillThrough(['sim-se08', 'sim-mq20'], 'sim-mq20');

@@ -9,7 +9,19 @@ export interface BreadcrumbItem {
 }
 
 const BREADCRUMB_STORAGE_KEY = 'vale-topology-map-panel:breadcrumb-trail';
-const PENDING_DRILL_KEY = 'vale-topology-map-panel:pending-drill';
+const ACTIVE_DRILL_STATE_KEY = 'vale-topology-map-panel:active-drill-state';
+
+function isValidTopologyIdToken(token: string): boolean {
+  const t = token.trim();
+  if (!t) {
+    return false;
+  }
+  // Bloqueia expressões de tempo do Grafana (ex.: "now", "now-15m", "now-6h/h") caso vazem de parâmetros de URL
+  if (/^now([-+/]|$)/i.test(t)) {
+    return false;
+  }
+  return true;
+}
 
 /**
  * Infere um identificador de topologia dinamicamente a partir do prefixo comum dos hostnames
@@ -111,16 +123,18 @@ export function saveStoredSalaTrail(trail: string[]): void {
 
 /**
  * Registra uma transição explícita de Drill-Through (clique no portal do switch ou no Breadcrumb)
- * com validade curta (30s). Isso garante que abrir um dashboard diretamente pela pasta NUNCA
- * herde `SIM-SE01` (nem outra sala antiga) como "mãe" fantasma!
+ * vinculada ao `targetSala` de destino.
+ *  - Sobrevive a redirecionamentos internos de slug do Grafana (`/d/uid` -> `/d/uid/slug`) e refreshes de 30s!
+ *  - Se o operador abrir qualquer OUTRO dashboard pela pasta/menu (`activeSala !== targetSala`), é descartada na hora!
  */
 export function markPendingDrillThrough(targetTrail: string[], targetSala: string): void {
   try {
+    const cleanTrail = targetTrail.map((s) => s.trim()).filter(isValidTopologyIdToken);
     window.sessionStorage.setItem(
-      PENDING_DRILL_KEY,
+      ACTIVE_DRILL_STATE_KEY,
       JSON.stringify({
         targetSala: targetSala.trim().toLowerCase(),
-        trail: targetTrail,
+        trail: cleanTrail,
         ts: Date.now(),
       })
     );
@@ -131,16 +145,16 @@ export function markPendingDrillThrough(targetTrail: string[], targetSala: strin
 
 /**
  * Resolve a trilha hierárquica ao carregar uma topologia `activeSala`:
- *  1) Se a URL trouxer `?from=sala-pai` (ou lista `sala1,sala2`), constrói `[...ancestors, activeSala]`.
- *  2) Se houver um clique explícito de Drill-Through recém-disparado (`markPendingDrillThrough`) para `activeSala`, usa essa trilha.
- *  3) Caso contrário (abertura direta de dashboard de Sala, DC ou Máquina), reseta para `[activeSala]`!
+ *  1) Se a URL trouxer `?valeFrom=sala-pai` (ignorando expressões `now-*` do Grafana), constrói e persiste `[...ancestors, activeSala]`.
+ *  2) Se `ACTIVE_DRILL_STATE_KEY` apontar exatamente para `activeSala` (mesmo após redirect de slug ou refresh), mantém a trilha `SALA › MÁQUINA`.
+ *  3) Caso contrário (abertura direta de outro dashboard pela pasta), limpa o estado anterior e retorna `[activeSala]`.
  */
 export function resolveSalaTrailOnTopologyLoad(params: {
   activeSala: string;
   urlFromParam?: string;
 }): string[] {
   const clean = (params.activeSala || '').trim();
-  if (!clean) {
+  if (!clean || !isValidTopologyIdToken(clean)) {
     return [];
   }
 
@@ -149,32 +163,37 @@ export function resolveSalaTrailOnTopologyLoad(params: {
     const ancestors = fromRaw
       .split(',')
       .map((s) => s.trim())
-      .filter((s) => s.length > 0 && s.toLowerCase() !== clean.toLowerCase());
+      .filter((s) => isValidTopologyIdToken(s) && s.toLowerCase() !== clean.toLowerCase());
     if (ancestors.length > 0) {
-      return [...ancestors, clean];
+      const built = [...ancestors, clean];
+      markPendingDrillThrough(built, clean);
+      return built;
     }
   }
 
   try {
-    const raw = window.sessionStorage.getItem(PENDING_DRILL_KEY);
+    const raw = window.sessionStorage.getItem(ACTIVE_DRILL_STATE_KEY);
     if (raw) {
-      window.sessionStorage.removeItem(PENDING_DRILL_KEY);
       const parsed = JSON.parse(raw);
       if (
         parsed &&
         typeof parsed.targetSala === 'string' &&
         parsed.targetSala === clean.toLowerCase() &&
-        Array.isArray(parsed.trail) &&
-        typeof parsed.ts === 'number' &&
-        Date.now() - parsed.ts < 30_000
+        Array.isArray(parsed.trail)
       ) {
-        const validTrail = parsed.trail.filter(
-          (s: unknown): s is string => typeof s === 'string' && s.trim().length > 0
-        );
-        if (validTrail.length > 0) {
+        const validTrail = parsed.trail
+          .filter((s: unknown): s is string => typeof s === 'string')
+          .map((s: string) => s.trim())
+          .filter(isValidTopologyIdToken);
+        if (
+          validTrail.length > 0 &&
+          validTrail[validTrail.length - 1].toLowerCase() === clean.toLowerCase()
+        ) {
           return validTrail;
         }
       }
+      // Usuário abriu outro dashboard diretamente pela pasta -> descarta trilha anterior!
+      window.sessionStorage.removeItem(ACTIVE_DRILL_STATE_KEY);
     }
   } catch {
     // ignora

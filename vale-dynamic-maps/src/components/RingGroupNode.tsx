@@ -22,8 +22,16 @@ export type RingGroupFlowNode = Node<RingGroupNodeData, 'ringGroup'>;
 const RingGroupNodeComponent: React.FC<NodeProps<RingGroupFlowNode>> = ({ data }) => {
   const zoom = useStore(zoomSelector);
   const { ringId, nodeCount, width, height, isOpenRing, hasDownNode, isDimmed, tokens } = data;
-  const titleFontSize =
-    zoom < 0.85 ? Math.min(24, Math.max(15.5, +(15.5 * (0.85 / Math.max(zoom, 0.36))).toFixed(1))) : 15.5;
+
+  // Limita a largura máxima da pílula no espaço do canvas para NUNCA invadir a metade direita
+  // do primeiro card (por onde entram os cabos verticais) nem o corredor entre switches DIST, mesmo em zoom out!
+  const isDistHeader = ringId.toUpperCase().includes('DISTRIBUI');
+  const maxPillWidth = isDistHeader ? 236 : isOpenRing ? 222 : 184;
+  const totalChars = ringId.length + String(nodeCount).length + 3 + (isOpenRing ? 14 : 0);
+  const maxSafeFontForPill = Math.max(12.5, Math.min(22, +((maxPillWidth - 24) / (totalChars * 0.67)).toFixed(1)));
+  const desiredZoomFont =
+    zoom < 0.85 ? Math.min(22, Math.max(14.5, +(14.5 * (0.85 / Math.max(zoom, 0.36))).toFixed(1))) : 14.5;
+  const titleFontSize = Math.min(desiredZoomFont, maxSafeFontForPill);
 
   const isAlarmingRing = hasDownNode || isOpenRing;
   const effectiveDimmed = isDimmed && !isAlarmingRing;
@@ -50,15 +58,19 @@ const RingGroupNodeComponent: React.FC<NodeProps<RingGroupFlowNode>> = ({ data }
   const badgeClass = css`
     position: absolute;
     top: -${Math.round(titleFontSize * 0.85)}px;
-    left: 14px;
+    left: 10px;
+    max-width: ${maxPillWidth}px;
+    box-sizing: border-box;
+    overflow: hidden;
+    text-overflow: ellipsis;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 2px 11px;
+    gap: 5px;
+    padding: 2px 10px;
     border-radius: 999px;
     font-size: ${titleFontSize}px;
     font-weight: 700;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
     text-transform: uppercase;
     background: ${tokens.ringTitleBg};
     border: 1.5px solid ${borderColor};

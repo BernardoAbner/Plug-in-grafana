@@ -430,22 +430,15 @@ export function computeGroupHeaderKeepOutBoxes(
     const minX = Math.min(...members.map((n) => n.x)) - padX;
     const minY = Math.min(...members.map((n) => n.y)) - padTop;
     const upper = groupId.toUpperCase();
-    const displayTitle =
-      upper === 'DIST'
-        ? 'CAMADA DE DISTRIBUIÇÃO'
-        : upper === 'RF-LINK'
-        ? 'PONTE RF'
-        : groupId;
-    // Largura real da pílula do título (incluindo "· N" e margem para "· ANEL ABERTO" em anéis redundantes)
-    const hasRingLabel = upper.startsWith('ANEL');
-    const charWidthEst = Math.round(displayTitle.length * 10.5) + 52 + (hasRingLabel ? 128 : 0);
-    const estWidth = Math.min(Math.max(142, charWidthEst), 340);
-    // O badge de título fica posicionado em left: 14px, top: -14px..+16px na borda superior esquerda do contêiner
+    const isDist = upper === 'DIST';
+    const hasRingOpenLabel = upper.startsWith('ANEL');
+    // Espelha exatamente o maxPillWidth de RingGroupNode.tsx em qualquer nível de zoom (incluso zoom out panorâmico)
+    const maxPillWidth = isDist ? 236 : hasRingOpenLabel ? 222 : 184;
     boxes.push({
-      x: minX + 8,
-      y: minY - 20,
-      width: estWidth,
-      height: 36,
+      x: minX + 6,
+      y: minY - 24,
+      width: maxPillWidth + 8,
+      height: 42,
     });
   }
   return boxes;
@@ -1040,11 +1033,13 @@ export function computeFullTopologyRouting(params: {
           ? [...obs, rfKeepOutRect]
           : obs;
 
+      // Posiciona bendY1 ACIMA da moldura e da pílula de título da camada intermediária (interMinY - 74),
+      // evitando que o trecho horizontal passe na altura do título `CAMADA DE DISTRIBUIÇÃO`!
       const bendY1 = Math.round(
-        Math.min(interMinY - 40, topA.y + Math.max(26, (interMinY - topA.y) * 0.72 - idx * 32))
+        Math.max(topA.y + 22, Math.min(interMinY - 74, topA.y + Math.max(26, (interMinY - 74 - topA.y) * 0.78 - idx * 28)))
       );
       const bendY2 = Math.round(
-        Math.max(interMaxY + 26, interMaxY + Math.min(botA.y - interMaxY - 44, 28 + idx * 32))
+        Math.max(interMaxY + 28, interMaxY + Math.min(botA.y - interMaxY - 68, 30 + idx * 28))
       );
       const preferredX =
         rfKeepOutRect &&

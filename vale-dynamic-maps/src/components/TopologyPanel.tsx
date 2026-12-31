@@ -193,11 +193,12 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     : typeof rawUrlSala === 'string'
     ? rawUrlSala
     : '';
-  const rawFromParam = searchObj.from;
-  const urlFromParam = Array.isArray(rawFromParam)
-    ? String(rawFromParam[0] ?? '')
-    : typeof rawFromParam === 'string'
-    ? rawFromParam
+  // Usa parâmetro exclusivo `valeFrom` (JAMAIS `from`, que é reservado pelo Time Picker do Grafana: `from=now-15m`)
+  const rawValeFromParam = searchObj.valeFrom;
+  const urlFromParam = Array.isArray(rawValeFromParam)
+    ? String(rawValeFromParam[0] ?? '')
+    : typeof rawValeFromParam === 'string'
+    ? rawValeFromParam
     : '';
 
   const effectiveSala = resolveActiveTopologyId({
@@ -474,7 +475,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         const ancestors = nextTrail.slice(0, -1);
         if (ancestors.length > 0) {
           const sep = basePath.includes('?') ? '&' : '?';
-          locationService.push(`${basePath}${sep}from=${encodeURIComponent(ancestors.join(','))}`);
+          locationService.push(`${basePath}${sep}valeFrom=${encodeURIComponent(ancestors.join(','))}`);
         } else {
           locationService.push(basePath);
         }
