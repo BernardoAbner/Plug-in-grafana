@@ -2,7 +2,10 @@ import { TopologyNode } from '../types';
 import {
   buildBreadcrumbItems,
   inferTopologyIdFromNodes,
+  markPendingDrillThrough,
   resolveActiveTopologyId,
+  resolveSalaTrailOnTopologyLoad,
+  saveStoredSalaTrail,
   updateSalaBreadcrumbTrail,
 } from './breadcrumb';
 
@@ -115,5 +118,36 @@ describe('breadcrumb & dynamic topology title resolution', () => {
       'sala:SIM-MQ01:false',
       'path:A01-SW05 (CAMINHO):true',
     ]);
+  });
+
+  it('never keeps SIM-SE01 as a phantom parent on direct dashboard open, preserving hierarchy only on explicit drill-through', () => {
+    // Simula resquício antigo de SIM-SE01 no sessionStorage
+    saveStoredSalaTrail(['sim-se01', 'sim-mq07']);
+
+    // Abrir diretamente o dashboard de SIM-DC01 ou SIM-SE10 deve resetar para apenas a sala atual!
+    expect(resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-dc01' })).toEqual(['sim-dc01']);
+    expect(resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-se10' })).toEqual(['sim-se10']);
+
+    // Quando o operador navega via URL de drill-through (?from=sim-se08), preserva o ancestral real
+    expect(
+      resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-mq11', urlFromParam: 'sim-se08' })
+    ).toEqual(['sim-se08', 'sim-mq11']);
+
+    // Ou quando disparou markPendingDrillThrough no clique do portal de um switch
+    markPendingDrillThrough(['sim-se08', 'sim-mq20'], 'sim-mq20');
+    expect(resolveSalaTrailOnTopologyLoad({ activeSala: 'sim-mq20' })).toEqual([
+      'sim-se08',
+      'sim-mq20',
+    ]);
+
+    // fixedTopologyId tem precedência explícita em dashboards dedicados sem variável $sala
+    expect(
+      resolveActiveTopologyId({
+        fixedTopologyId: 'sim-dc01',
+        resolvedVariable: '${sala}',
+        salaVarName: 'sala',
+        nodes: [],
+      })
+    ).toBe('sim-dc01');
   });
 });

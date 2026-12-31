@@ -29,10 +29,23 @@ export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPa
       },
     })
     .addTextInput({
+      path: 'fixedTopologyId',
+      name: 'ID fixo da topologia (opcional — dashboards individuais)',
+      description: 'Preencha quando este dashboard representar uma única sala/máquina sem variável $sala (ex.: sim-se08).',
+      defaultValue: '',
+    })
+    .addTextInput({
       path: 'salaVariableName',
       name: 'Variável de sala ($sala)',
-      description: 'Nome da variável de dashboard atualizada no Drill-Through entre salas/máquinas.',
+      description: 'Usada caso o dashboard opere por variável de template.',
       defaultValue: 'sala',
+    })
+    .addTextInput({
+      path: 'salaDrilldownUrl',
+      name: 'URL de drill-through para outra topologia (Sala → Máquina)',
+      description:
+        'Template com ${sala} para abrir o dashboard dedicado da máquina/sala (ex.: /d/vale-ot-${sala}). Deixe vazio para trocar apenas a variável $sala no mesmo dashboard.',
+      defaultValue: '',
     })
     .addTextInput({
       path: 'switchDrilldownUrl',

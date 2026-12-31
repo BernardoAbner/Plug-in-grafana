@@ -199,6 +199,10 @@ export interface TopologyPanelOptions {
   defaultTheme: ThemeMode;
   defaultVisualLayer: VisualLayer;
   salaVariableName: string;
+  // Identificador fixo opcional quando cada topologia possui seu próprio dashboard (sem variável $sala)
+  fixedTopologyId?: string;
+  // Template opcional de URL para drill-through entre dashboards dedicados (ex.: "/d/vale-ot-${sala}")
+  salaDrilldownUrl?: string;
   nodesQueryRefId: string;
   edgesQueryRefId: string;
   edgeDevicesQueryRefId: string;

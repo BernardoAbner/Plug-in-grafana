@@ -430,14 +430,22 @@ export function computeGroupHeaderKeepOutBoxes(
     const minX = Math.min(...members.map((n) => n.x)) - padX;
     const minY = Math.min(...members.map((n) => n.y)) - padTop;
     const upper = groupId.toUpperCase();
-    const estWidth =
-      upper === 'DIST' ? 320 : upper === 'RF-LINK' ? 210 : Math.min(cardWidth + 140, 320);
-    // O badge de título fica posicionado em top: -18px..+14px na borda superior esquerda do contêiner
+    const displayTitle =
+      upper === 'DIST'
+        ? 'CAMADA DE DISTRIBUIÇÃO'
+        : upper === 'RF-LINK'
+        ? 'PONTE RF'
+        : groupId;
+    // Largura real da pílula do título (incluindo "· N" e margem para "· ANEL ABERTO" em anéis redundantes)
+    const hasRingLabel = upper.startsWith('ANEL');
+    const charWidthEst = Math.round(displayTitle.length * 10.5) + 52 + (hasRingLabel ? 128 : 0);
+    const estWidth = Math.min(Math.max(142, charWidthEst), 340);
+    // O badge de título fica posicionado em left: 14px, top: -14px..+16px na borda superior esquerda do contêiner
     boxes.push({
-      x: minX + 6,
-      y: minY - 22,
+      x: minX + 8,
+      y: minY - 20,
       width: estWidth,
-      height: 40,
+      height: 36,
     });
   }
   return boxes;
@@ -471,6 +479,17 @@ export function computeFullTopologyRouting(params: {
     y: n.y,
     width: cardWidth,
     height: cardHeight,
+  }));
+
+  // Zonas proibidas dos títulos de grupos (`RAMAIS-01 · 8`, `ANEL-02 · 9 · ANEL ABERTO`, `CAMADA DE DISTRIBUIÇÃO`):
+  // Nem badges NEM linhas verticais de entrada podem atravessar o texto do título do grupo!
+  const headerKeepOutBoxes = computeGroupHeaderKeepOutBoxes(nodes, edges, cardWidth);
+  const headerObstacles: ObstacleRect[] = headerKeepOutBoxes.map((hb, idx) => ({
+    id: `__group_header_${idx}__`,
+    x: hb.x,
+    y: hb.y,
+    width: hb.width,
+    height: hb.height,
   }));
 
   const radioNodes = nodes.filter((n) => isRadioEquipment(n, edges));
@@ -681,12 +700,31 @@ export function computeFullTopologyRouting(params: {
     const k = list.length;
     if (face === 'top' || face === 'bottom') {
       const marginX = Math.min(30, cardWidth * 0.14);
-      const usableW = Math.max(24, cardWidth - marginX * 2);
+      let leftBound = node.x + marginX;
+      const rightBound = node.x + cardWidth - marginX;
+
+      // Se a face `top` deste switch estiver logo abaixo do rótulo de cabeçalho do contêiner (ex.: switch superior esquerdo),
+      // desloca a janela de ancoragem para a metade direita livre do card para que os cabos desçam ao lado do título sem riscar o texto!
+      if (face === 'top') {
+        for (const hb of headerKeepOutBoxes) {
+          const isDirectlyAbove = hb.y < node.y && hb.y + hb.height >= node.y - 72;
+          const overlapsLeftOfCard = hb.x <= node.x + cardWidth * 0.6 && hb.x + hb.width > leftBound;
+          if (isDirectlyAbove && overlapsLeftOfCard) {
+            const shiftedLeft = hb.x + hb.width + 8;
+            if (shiftedLeft <= rightBound - Math.max(12, (k - 1) * 14)) {
+              leftBound = Math.max(leftBound, shiftedLeft);
+            }
+          }
+        }
+      }
+
+      const usableW = Math.max(16, rightBound - leftBound);
+      const centerAvail = (leftBound + rightBound) / 2;
       const maxSpan = Math.min(usableW, (k - 1) * 24);
-      const startX = node.x + cardWidth / 2 - maxSpan / 2;
+      const startX = centerAvail - maxSpan / 2;
       const y = face === 'top' ? node.y : node.y + cardHeight;
       list.forEach((entry, idx) => {
-        const x = k <= 1 ? node.x + cardWidth / 2 : startX + (idx / (k - 1)) * maxSpan;
+        const x = k <= 1 ? centerAvail : startX + (idx / (k - 1)) * maxSpan;
         anchorLookup.set(`${entry.edgeId}:${entry.isSource ? 's' : 't'}`, {
           x: Math.round(x),
           y: Math.round(y),
@@ -835,7 +873,8 @@ export function computeFullTopologyRouting(params: {
     const targetHandle = handleIdForFace(ta.face, false);
     const expSrc = faceCenterPoint(p.src, sa.face, cardWidth, cardHeight);
     const expDst = faceCenterPoint(p.dst, ta.face, cardWidth, cardHeight);
-    const obs = allObstacles.filter((o) => o.id !== p.src.node_id && o.id !== p.dst.node_id);
+    const nodeObs = allObstacles.filter((o) => o.id !== p.src.node_id && o.id !== p.dst.node_id);
+    const obs = [...nodeObs, ...headerObstacles];
 
     if (lineStyle === 'straight' || lineStyle === 'bezier') {
       const isHoriz =
@@ -1090,7 +1129,6 @@ export function computeFullTopologyRouting(params: {
     }
   }
 
-  const headerKeepOutBoxes = computeGroupHeaderKeepOutBoxes(nodes, edges, cardWidth);
   const allLabelObstacles: BoxRect[] = [
     ...nodeBoxes,
     ...headerKeepOutBoxes,

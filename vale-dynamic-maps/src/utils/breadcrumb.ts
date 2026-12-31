@@ -9,6 +9,7 @@ export interface BreadcrumbItem {
 }
 
 const BREADCRUMB_STORAGE_KEY = 'vale-topology-map-panel:breadcrumb-trail';
+const PENDING_DRILL_KEY = 'vale-topology-map-panel:pending-drill';
 
 /**
  * Infere um identificador de topologia dinamicamente a partir do prefixo comum dos hostnames
@@ -47,13 +48,18 @@ export function inferTopologyIdFromNodes(nodes: TopologyNode[]): string {
  *  4) Prefixo comum inferido dos hostnames carregados
  */
 export function resolveActiveTopologyId(params: {
+  fixedTopologyId?: string;
   resolvedVariable?: string;
   salaVarName: string;
   urlParamValue?: string;
   metaSalaId?: string;
   nodes: TopologyNode[];
 }): string {
-  const { resolvedVariable, salaVarName, urlParamValue, metaSalaId, nodes } = params;
+  const { fixedTopologyId, resolvedVariable, salaVarName, urlParamValue, metaSalaId, nodes } = params;
+  const fixedClean = (fixedTopologyId ?? '').trim();
+  if (fixedClean && !fixedClean.startsWith('$')) {
+    return fixedClean;
+  }
   const literalTemplate = `\${${salaVarName}}`;
 
   const varClean = (resolvedVariable ?? '').trim();
@@ -101,6 +107,80 @@ export function saveStoredSalaTrail(trail: string[]): void {
   } catch {
     // ignora
   }
+}
+
+/**
+ * Registra uma transição explícita de Drill-Through (clique no portal do switch ou no Breadcrumb)
+ * com validade curta (30s). Isso garante que abrir um dashboard diretamente pela pasta NUNCA
+ * herde `SIM-SE01` (nem outra sala antiga) como "mãe" fantasma!
+ */
+export function markPendingDrillThrough(targetTrail: string[], targetSala: string): void {
+  try {
+    window.sessionStorage.setItem(
+      PENDING_DRILL_KEY,
+      JSON.stringify({
+        targetSala: targetSala.trim().toLowerCase(),
+        trail: targetTrail,
+        ts: Date.now(),
+      })
+    );
+  } catch {
+    // ignora
+  }
+}
+
+/**
+ * Resolve a trilha hierárquica ao carregar uma topologia `activeSala`:
+ *  1) Se a URL trouxer `?from=sala-pai` (ou lista `sala1,sala2`), constrói `[...ancestors, activeSala]`.
+ *  2) Se houver um clique explícito de Drill-Through recém-disparado (`markPendingDrillThrough`) para `activeSala`, usa essa trilha.
+ *  3) Caso contrário (abertura direta de dashboard de Sala, DC ou Máquina), reseta para `[activeSala]`!
+ */
+export function resolveSalaTrailOnTopologyLoad(params: {
+  activeSala: string;
+  urlFromParam?: string;
+}): string[] {
+  const clean = (params.activeSala || '').trim();
+  if (!clean) {
+    return [];
+  }
+
+  const fromRaw = (params.urlFromParam || '').trim();
+  if (fromRaw) {
+    const ancestors = fromRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0 && s.toLowerCase() !== clean.toLowerCase());
+    if (ancestors.length > 0) {
+      return [...ancestors, clean];
+    }
+  }
+
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_DRILL_KEY);
+    if (raw) {
+      window.sessionStorage.removeItem(PENDING_DRILL_KEY);
+      const parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed.targetSala === 'string' &&
+        parsed.targetSala === clean.toLowerCase() &&
+        Array.isArray(parsed.trail) &&
+        typeof parsed.ts === 'number' &&
+        Date.now() - parsed.ts < 30_000
+      ) {
+        const validTrail = parsed.trail.filter(
+          (s: unknown): s is string => typeof s === 'string' && s.trim().length > 0
+        );
+        if (validTrail.length > 0) {
+          return validTrail;
+        }
+      }
+    }
+  } catch {
+    // ignora
+  }
+
+  return [clean];
 }
 
 /**

@@ -38,8 +38,9 @@ import { computeFullTopologyRouting, isRadioEquipment } from '../utils/trackRout
 import {
   BreadcrumbItem,
   buildBreadcrumbItems,
-  loadStoredSalaTrail,
+  markPendingDrillThrough,
   resolveActiveTopologyId,
+  resolveSalaTrailOnTopologyLoad,
   saveStoredSalaTrail,
   updateSalaBreadcrumbTrail,
 } from '../utils/breadcrumb';
@@ -159,7 +160,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [initialEdgeDeviceFilter, setInitialEdgeDeviceFilter] = useState('');
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [salaTrail, setSalaTrail] = useState<string[]>(() => loadStoredSalaTrail());
+  const [salaTrail, setSalaTrail] = useState<string[]>([]);
 
   const {
     togglePin,
@@ -192,8 +193,15 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     : typeof rawUrlSala === 'string'
     ? rawUrlSala
     : '';
+  const rawFromParam = searchObj.from;
+  const urlFromParam = Array.isArray(rawFromParam)
+    ? String(rawFromParam[0] ?? '')
+    : typeof rawFromParam === 'string'
+    ? rawFromParam
+    : '';
 
   const effectiveSala = resolveActiveTopologyId({
+    fixedTopologyId: options.fixedTopologyId,
     resolvedVariable: liveResolvedVar,
     salaVarName,
     urlParamValue,
@@ -215,12 +223,13 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     setIsProblemsFilterActive(false);
     setProblemCursorIndex(-1);
     closePopover();
-    setSalaTrail((prev) => {
-      const next = updateSalaBreadcrumbTrail(prev, effectiveSala);
-      saveStoredSalaTrail(next);
-      return next;
+    const nextTrail = resolveSalaTrailOnTopologyLoad({
+      activeSala: effectiveSala,
+      urlFromParam,
     });
-  }, [effectiveSala, closePopover]);
+    setSalaTrail(nextTrail);
+    saveStoredSalaTrail(nextTrail);
+  }, [effectiveSala, urlFromParam, closePopover]);
 
   useEffect(() => {
     if (options.defaultVisualLayer && options.defaultVisualLayer !== 'l1') {
@@ -448,12 +457,33 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
 
   const handleDrillToSala = useCallback(
     (targetSala: string) => {
-      if (!targetSala) {
+      const cleanTarget = (targetSala || '').trim();
+      if (!cleanTarget) {
         return;
       }
-      locationService.partial({ [`var-${salaVarName}`]: targetSala }, false);
+      const baseTrail = salaTrail.length > 0 ? salaTrail : effectiveSala ? [effectiveSala] : [];
+      const nextTrail = updateSalaBreadcrumbTrail(baseTrail, cleanTarget);
+      markPendingDrillThrough(nextTrail, cleanTarget);
+
+      const template = (options.salaDrilldownUrl || '').trim();
+      if (template) {
+        const slug = cleanTarget.toLowerCase();
+        const basePath = template
+          .replace(/\$\{sala\}/gi, slug)
+          .replace(/\$sala\b/gi, slug);
+        const ancestors = nextTrail.slice(0, -1);
+        if (ancestors.length > 0) {
+          const sep = basePath.includes('?') ? '&' : '?';
+          locationService.push(`${basePath}${sep}from=${encodeURIComponent(ancestors.join(','))}`);
+        } else {
+          locationService.push(basePath);
+        }
+        return;
+      }
+
+      locationService.partial({ [`var-${salaVarName}`]: cleanTarget }, false);
     },
-    [salaVarName]
+    [salaTrail, effectiveSala, options.salaDrilldownUrl, salaVarName]
   );
 
   const edgeDeviceCountsByNode = useMemo(() => {

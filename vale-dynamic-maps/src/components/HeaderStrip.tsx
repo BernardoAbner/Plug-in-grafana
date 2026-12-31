@@ -987,7 +987,12 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
                 activeRing === ring.ringId,
                 ring.hasDownNode ? tokens.critical : ring.isOpenRing ? tokens.warning : undefined
               )}
-              onClick={() => onSelectRing(ring.ringId)}
+              onClick={() => onSelectRing(activeRing === ring.ringId ? null : ring.ringId)}
+              title={
+                activeRing === ring.ringId
+                  ? `Desfocar ${ring.ringId} e voltar para visão Geral`
+                  : `Focar grupo ${ring.ringId}`
+              }
             >
               <span>{ring.ringId}</span>
               {ring.isOpenRing ? (

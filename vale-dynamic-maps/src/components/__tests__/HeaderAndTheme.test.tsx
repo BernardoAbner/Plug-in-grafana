@@ -557,4 +557,72 @@ describe('HeaderStrip Breadcrumb, Reactive Search & Modern Light/Dark Design Sys
     fireEvent.click(screen.getByText('IHM-OPERACAO-08'));
     expect(onSelectDevice).toHaveBeenCalledWith(dev);
   });
+
+  it('toggles ring/ramal/cascade focus off when clicking the currently active group tab again', () => {
+    const onSelectRing = jest.fn();
+    const { rerender } = render(
+      <HeaderStrip
+        tokens={DARK_TOKENS}
+        themeMode="dark"
+        visualLayer="operation"
+        breadcrumbItems={buildBreadcrumbItems({
+          salaTrail: ['sim-dc01'],
+          activeSala: 'sim-dc01',
+          activeRing: null,
+          focusedNodeLabel: null,
+        })}
+        stats={baseStats}
+        rings={[{ ringId: 'RAMAIS-01', nodeCount: 8, hasDownNode: false, isOpenRing: false }]}
+        activeRing={null}
+        focusedNodeLabel={null}
+        searchQuery=""
+        isFullscreen={false}
+        isIncidentsOpen={false}
+        onSelectLayer={jest.fn()}
+        onSelectRing={onSelectRing}
+        onClearFocus={jest.fn()}
+        onToggleIncidents={jest.fn()}
+        onSearchChange={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onToggleFullscreen={jest.fn()}
+        onBreadcrumbClick={jest.fn()}
+      />
+    );
+
+    // 1º clique foca o grupo RAMAIS-01
+    fireEvent.click(screen.getByRole('tab', { name: /RAMAIS-01/i }));
+    expect(onSelectRing).toHaveBeenLastCalledWith('RAMAIS-01');
+
+    // Quando RAMAIS-01 já está ativo, 2º clique desfoca (retorna null -> Geral)
+    rerender(
+      <HeaderStrip
+        tokens={DARK_TOKENS}
+        themeMode="dark"
+        visualLayer="operation"
+        breadcrumbItems={buildBreadcrumbItems({
+          salaTrail: ['sim-dc01'],
+          activeSala: 'sim-dc01',
+          activeRing: 'RAMAIS-01',
+          focusedNodeLabel: null,
+        })}
+        stats={baseStats}
+        rings={[{ ringId: 'RAMAIS-01', nodeCount: 8, hasDownNode: false, isOpenRing: false }]}
+        activeRing="RAMAIS-01"
+        focusedNodeLabel={null}
+        searchQuery=""
+        isFullscreen={false}
+        isIncidentsOpen={false}
+        onSelectLayer={jest.fn()}
+        onSelectRing={onSelectRing}
+        onClearFocus={jest.fn()}
+        onToggleIncidents={jest.fn()}
+        onSearchChange={jest.fn()}
+        onToggleTheme={jest.fn()}
+        onToggleFullscreen={jest.fn()}
+        onBreadcrumbClick={jest.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /RAMAIS-01/i }));
+    expect(onSelectRing).toHaveBeenLastCalledWith(null);
+  });
 });

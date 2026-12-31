@@ -15,6 +15,7 @@ import {
  *  - RF_LINK_GAP_X = 280px garante feixe horizontal de rádio amplo e legível (>= 220px).
  */
 export const RING_COL_GAP = 208;
+export const STAR_COL_GAP = 56;
 export const RING_ROW_GAP = 94;
 export const RING_GAP_X = 48;
 export const RING_PAD_X = 22;
@@ -61,6 +62,7 @@ interface RingPlan {
   slots: RingSlot[];
   numCols: number;
   numRows: number;
+  groupKind: 'star' | 'cascade' | 'ring';
   colGap: number;
   leftSkipExtra: number;
   rightSkipExtra: number;
@@ -71,27 +73,49 @@ interface RingPlan {
   centerX: number;
 }
 
+function extractPortNumericRank(portStr: string): number {
+  if (!portStr) {
+    return 999999;
+  }
+  const nums = portStr.match(/\d+/g);
+  if (!nums || nums.length === 0) {
+    return 999999;
+  }
+  let acc = 0;
+  for (const part of nums) {
+    acc = acc * 1000 + Number(part);
+  }
+  return acc;
+}
+
 /**
- * Ordena os switches internos de um anel/grupo em 1 ou 2 colunas seguindo a cadeia real
- * de conexões L2 (uplink esquerdo -> desce col 0 -> atravessa base -> sobe col 1 -> uplink direito).
+ * Classifica automaticamente a arquitetura real do grupo pelas suas arestas L2
+ * (zero hardcode de nomes `ANEL-*`, `RAMAIS-*`, `CASCATA-*`):
+ *  1) `star` (Ramais em Estrela): 0 enlaces internos entre switches do grupo -> 1 linha horizontal limpa (`row = 0`),
+ *     ordenada pelo switch pai + porta de origem, eliminando 100% dos cabos descendo por dentro da caixa!
+ *  2) `cascade` (Cascata / Árvore sem ciclo): enlaces em série/árvore sem fechar anel -> todo nó que recebe uplink
+ *     externo fica obrigatoriamente no topo (`row = 0`) e seus filhos exclusivos descem em coluna limpa.
+ *  3) `ring` (Anel redundante em ciclo): 2 colunas em `U` fechado (`col 0` desce -> base -> `col 1` sobe até o 2º uplink).
  */
 function buildRingColumnSlots(
   ringNodes: TopologyNode[],
   allEdges: TopologyEdge[],
   upstreamRankByNodeId: Map<string, number>
-): { slots: RingSlot[]; numCols: number; numRows: number } {
+): { slots: RingSlot[]; numCols: number; numRows: number; groupKind: 'star' | 'cascade' | 'ring' } {
   const n = ringNodes.length;
   if (n === 0) {
-    return { slots: [], numCols: 0, numRows: 0 };
+    return { slots: [], numCols: 0, numRows: 0, groupKind: 'star' };
   }
   if (n === 1) {
-    return { slots: [{ node: ringNodes[0], col: 0, row: 0 }], numCols: 1, numRows: 1 };
+    return { slots: [{ node: ringNodes[0], col: 0, row: 0 }], numCols: 1, numRows: 1, groupKind: 'star' };
   }
 
   const memberSet = new Set(ringNodes.map((nd) => nd.node_id));
   const nodeById = new Map(ringNodes.map((nd) => [nd.node_id, nd]));
   const internalAdj = new Map<string, string[]>();
+  const internalPairSet = new Set<string>();
   const uplinkScores = new Map<string, number[]>();
+  const uplinkPortRank = new Map<string, number>();
 
   for (const nd of ringNodes) {
     internalAdj.set(nd.node_id, []);
@@ -101,16 +125,27 @@ function buildRingColumnSlots(
     const sIn = memberSet.has(edge.source_id);
     const tIn = memberSet.has(edge.target_id);
     if (sIn && tIn && edge.source_id !== edge.target_id) {
-      internalAdj.get(edge.source_id)!.push(edge.target_id);
-      internalAdj.get(edge.target_id)!.push(edge.source_id);
+      const pairKey =
+        edge.source_id < edge.target_id
+          ? `${edge.source_id}::${edge.target_id}`
+          : `${edge.target_id}::${edge.source_id}`;
+      if (!internalPairSet.has(pairKey)) {
+        internalPairSet.add(pairKey);
+        internalAdj.get(edge.source_id)!.push(edge.target_id);
+        internalAdj.get(edge.target_id)!.push(edge.source_id);
+      }
     } else if (sIn && !tIn) {
       const list = uplinkScores.get(edge.source_id) ?? [];
       list.push(upstreamRankByNodeId.get(edge.target_id) ?? 0);
       uplinkScores.set(edge.source_id, list);
+      const pRank = extractPortNumericRank(edge.target_port);
+      uplinkPortRank.set(edge.source_id, Math.min(uplinkPortRank.get(edge.source_id) ?? 999999, pRank));
     } else if (!sIn && tIn) {
       const list = uplinkScores.get(edge.target_id) ?? [];
       list.push(upstreamRankByNodeId.get(edge.source_id) ?? 0);
       uplinkScores.set(edge.target_id, list);
+      const pRank = extractPortNumericRank(edge.source_port);
+      uplinkPortRank.set(edge.target_id, Math.min(uplinkPortRank.get(edge.target_id) ?? 999999, pRank));
     }
   }
 
@@ -122,15 +157,37 @@ function buildRingColumnSlots(
     return sc.reduce((acc, v) => acc + v, 0) / sc.length;
   };
 
+  const compareByUpstreamAndPort = (a: TopologyNode, b: TopologyNode): number => {
+    const ra = avgUplinkRank(a.node_id);
+    const rb = avgUplinkRank(b.node_id);
+    if (Number.isFinite(ra) && Number.isFinite(rb) && Math.abs(ra - rb) > 0.01) {
+      return ra - rb;
+    }
+    if (Number.isFinite(ra) !== Number.isFinite(rb)) {
+      return Number.isFinite(ra) ? -1 : 1;
+    }
+    const pa = uplinkPortRank.get(a.node_id) ?? 999999;
+    const pb = uplinkPortRank.get(b.node_id) ?? 999999;
+    if (pa !== pb) {
+      return pa - pb;
+    }
+    return a.x - b.x || a.y - b.y || naturalCmp(a.node_id, b.node_id);
+  };
+
+  // CASO 1: Grupo Estrela / Ramais (0 enlaces internos entre membros do grupo)
+  // Todos os switches ficam alinhados em 1 única linha horizontal (`row = 0`), recebendo seus cabos retos por cima!
+  if (internalPairSet.size === 0) {
+    const sortedStar = [...ringNodes].sort(compareByUpstreamAndPort);
+    return {
+      slots: sortedStar.map((node, col) => ({ node, col, row: 0 })),
+      numCols: sortedStar.length,
+      numRows: 1,
+      groupKind: 'star',
+    };
+  }
+
   if (n === 2) {
-    const sorted2 = [...ringNodes].sort((a, b) => {
-      const ra = avgUplinkRank(a.node_id);
-      const rb = avgUplinkRank(b.node_id);
-      if (Number.isFinite(ra) && Number.isFinite(rb) && Math.abs(ra - rb) > 0.01) {
-        return ra - rb;
-      }
-      return a.x - b.x || a.y - b.y || naturalCmp(a.node_id, b.node_id);
-    });
+    const sorted2 = [...ringNodes].sort(compareByUpstreamAndPort);
     return {
       slots: [
         { node: sorted2[0], col: 0, row: 0 },
@@ -138,6 +195,107 @@ function buildRingColumnSlots(
       ],
       numCols: 2,
       numRows: 1,
+      groupKind: (uplinkScores.get(sorted2[0].node_id)?.length ?? 0) > 0 &&
+        (uplinkScores.get(sorted2[1].node_id)?.length ?? 0) > 0
+        ? 'ring'
+        : 'cascade',
+    };
+  }
+
+  // Verifica se algum componente conexo interno fecha ciclo (ciclo interno ou >= 2 uplinks para camada superior)
+  const compVisited = new Set<string>();
+  const components: string[][] = [];
+  let hasRingCycle = false;
+
+  for (const nd of [...ringNodes].sort(compareByUpstreamAndPort)) {
+    if (compVisited.has(nd.node_id)) {
+      continue;
+    }
+    const comp: string[] = [];
+    const q = [nd.node_id];
+    compVisited.add(nd.node_id);
+    let edgeSum = 0;
+    let uplinkNodesInComp = 0;
+    let totalUplinkEdgesInComp = 0;
+
+    while (q.length > 0) {
+      const cur = q.shift()!;
+      comp.push(cur);
+      const nbs = internalAdj.get(cur) ?? [];
+      edgeSum += nbs.length;
+      const upCount = uplinkScores.get(cur)?.length ?? 0;
+      if (upCount > 0) {
+        uplinkNodesInComp += 1;
+        totalUplinkEdgesInComp += upCount;
+      }
+      for (const nb of nbs) {
+        if (!compVisited.has(nb)) {
+          compVisited.add(nb);
+          q.push(nb);
+        }
+      }
+    }
+    const uniqueEdgesInComp = edgeSum / 2;
+    if (uniqueEdgesInComp >= comp.length || uplinkNodesInComp >= 2 || totalUplinkEdgesInComp >= 2) {
+      hasRingCycle = true;
+    }
+    components.push(comp);
+  }
+
+  // CASO 2: Cascata / Árvore pura sem ciclo de retorno
+  // Todo nó que recebe uplink externo fica em `row = 0`, e os filhos pendurados em série descem verticalmente na coluna!
+  if (!hasRingCycle) {
+    const cascadeSlots: RingSlot[] = [];
+    let nextCol = 0;
+    let maxRow = 0;
+    const placed = new Set<string>();
+
+    for (const comp of components) {
+      const compNodes = comp.map((id) => nodeById.get(id)!).sort(compareByUpstreamAndPort);
+      const roots = compNodes.filter((nd) => (uplinkScores.get(nd.node_id)?.length ?? 0) > 0);
+      const seedNodes = roots.length > 0 ? roots : [compNodes[0]];
+
+      const assignBranch = (nodeId: string, col: number, row: number) => {
+        if (placed.has(nodeId)) {
+          return;
+        }
+        placed.add(nodeId);
+        cascadeSlots.push({ node: nodeById.get(nodeId)!, col, row });
+        maxRow = Math.max(maxRow, row);
+
+        const children = (internalAdj.get(nodeId) ?? [])
+          .filter((nb) => !placed.has(nb))
+          .map((id) => nodeById.get(id)!)
+          .sort(compareByUpstreamAndPort);
+
+        children.forEach((child, idx) => {
+          if (idx === 0) {
+            assignBranch(child.node_id, col, row + 1);
+          } else {
+            nextCol += 1;
+            assignBranch(child.node_id, nextCol, row + 1);
+          }
+        });
+      };
+
+      for (let sIdx = 0; sIdx < seedNodes.length; sIdx++) {
+        const seed = seedNodes[sIdx];
+        if (placed.has(seed.node_id)) {
+          continue;
+        }
+        if (sIdx > 0) {
+          nextCol += 1;
+        }
+        assignBranch(seed.node_id, nextCol, 0);
+      }
+      nextCol += 1;
+    }
+
+    return {
+      slots: cascadeSlots,
+      numCols: Math.max(1, nextCol),
+      numRows: maxRow + 1,
+      groupKind: 'cascade',
     };
   }
 
@@ -222,6 +380,7 @@ function buildRingColumnSlots(
     slots,
     numCols: rightCount > 0 ? 2 : 1,
     numRows: Math.max(leftCount, rightCount),
+    groupKind: 'ring',
   };
 }
 
@@ -348,10 +507,10 @@ export function computeStructuredTopologyLayout(
         ? connectedDistIndices.reduce((acc, v) => acc + v, 0) / connectedDistIndices.length
         : Number.POSITIVE_INFINITY;
 
-    const { slots, numCols, numRows } = buildRingColumnSlots(rNodes, edges, upstreamRankByNodeId);
+    const { slots, numCols, numRows, groupKind } = buildRingColumnSlots(rNodes, edges, upstreamRankByNodeId);
 
-    // Expansão adaptativa apenas para anéis que possuam enlace horizontal interno com string de porta extralonga
-    // + detecção de salto vertical na mesma coluna (same_col_skip) para reservar folga lateral limpa antes do anel vizinho
+    // Expansão adaptativa apenas para grupos que possuam enlace horizontal interno com string de porta extralonga
+    // + detecção de salto vertical na mesma coluna (same_col_skip) para reservar folga lateral limpa antes do grupo vizinho
     const slotByNodeId = new Map(slots.map((s) => [s.node.node_id, s]));
     let maxInternalHorizBadgeW = 0;
     let hasLeftColSkip = false;
@@ -367,14 +526,16 @@ export function computeStructuredTopologyLayout(
         } else if (sA.col === sB.col && Math.abs(sA.row - sB.row) >= 2) {
           if (sA.col === 0) {
             hasLeftColSkip = true;
-          } else {
+          } else if (sA.col === numCols - 1) {
             hasRightColSkip = true;
           }
         }
       }
     }
-    const colGap = Math.max(RING_COL_GAP, maxInternalHorizBadgeW + 24);
-    const switchWidth = numCols <= 1 ? cardWidth : 2 * cardWidth + colGap;
+    const baseGap =
+      groupKind === 'star' && maxInternalHorizBadgeW === 0 ? STAR_COL_GAP : RING_COL_GAP;
+    const colGap = Math.max(baseGap, maxInternalHorizBadgeW > 0 ? maxInternalHorizBadgeW + 24 : 0);
+    const switchWidth = numCols <= 1 ? cardWidth : numCols * cardWidth + (numCols - 1) * colGap;
 
     ringPlans.push({
       ringId,
@@ -382,6 +543,7 @@ export function computeStructuredTopologyLayout(
       slots,
       numCols,
       numRows,
+      groupKind,
       colGap,
       leftSkipExtra: hasLeftColSkip ? RING_LATERAL_SKIP_EXTRA : 0,
       rightSkipExtra: hasRightColSkip ? RING_LATERAL_SKIP_EXTRA : 0,
