@@ -923,6 +923,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   ]);
 
   const flowEdges: AnyFlowEdge[] = useMemo(() => {
+    const warnPct = options.trafficWarnPct ?? 70;
+    const critPct = options.trafficCritPct ?? 85;
+
     if (edgeTopologyLayout) {
       const parentId = edgeTopologyLayout.parentNode.node_id;
       return edgeTopologyLayout.devices.map((item) => {
@@ -936,21 +939,27 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           type: 'edgeDeviceEdge',
           zIndex: TOPOLOGY_LAYER_Z.edge,
           data: {
+            deviceId: item.device.device_id,
             svgPath: item.svgPath,
             labelX: item.labelX,
             labelY: item.labelY,
             portLabel: item.portLabel,
+            speedMbps: item.device.speed_mbps,
             status: dTel?.status ?? 'nodata',
+            rxBps: dTel?.portRxBps,
+            txBps: dTel?.portTxBps,
+            visualLayer,
+            trafficWarnPct: warnPct,
+            trafficCritPct: critPct,
             isMismatch: classifyEdgeDeviceDuplex(item.device.speed_mbps, item.device.duplex) === 'duplex_mismatch',
             isCableMoved: Boolean(dTel?.cableMovedSuspected),
             tokens,
+            onSelectDevice: handleOpenEdgeDeviceDrawer,
           },
         };
       });
     }
 
-    const warnPct = options.trafficWarnPct ?? 70;
-    const critPct = options.trafficCritPct ?? 85;
     const showPortLabels = options.showPortLabels !== false;
     const nodeById = new Map(layoutNodes.map((n) => [n.node_id, n]));
 

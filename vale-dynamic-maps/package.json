@@ -1,6 +1,6 @@
 {
   "name": "vale-topology-map-panel",
-  "version": "1.0.1798710698",
+  "version": "1.0.1798825406",
   "description": "Painel de Mapa e Topologia de Rede OT (Grafana) — Vale",
   "scripts": {
     "build": "webpack -c ./.config/webpack/webpack.config.ts --env production",
