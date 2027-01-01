@@ -416,14 +416,14 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
             type="button"
             onClick={handleCopyOm}
             className={actionBtnClass(true)}
-            title="Copiar resumo deste ativo de borda para Ordem de Manutenção"
+            title="Copiar resumo de diagnóstico deste ativo de borda"
           >
             {copiedOm ? (
               <CheckCircleIcon size={12} color="#ffffff" />
             ) : (
               <CopyIcon size={12} color="#ffffff" />
             )}
-            <span>{copiedOm ? 'Resumo copiado!' : 'Copiar Resumo OM'}</span>
+            <span>{copiedOm ? 'Resumo copiado!' : 'Copiar Resumo'}</span>
           </button>
 
           <button
@@ -732,7 +732,7 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
               tokens={tokens}
               minY={0}
               maxY={1.1}
-              formatValue={(v) => (v >= 0.5 ? '1 (UP)' : '0 (DOWN)')}
+              formatValue={(v) => (Math.abs(v - 1) < 0.01 ? 'UP' : Math.abs(v) < 0.01 ? 'DOWN' : '')}
               series={[
                 {
                   label: 'Status',

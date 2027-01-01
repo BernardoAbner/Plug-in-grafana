@@ -602,10 +602,10 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
             type="button"
             onClick={handleCopyOm}
             className={actionBtnClass(true)}
-            title="Copiar diagnóstico completo para Ordem de Manutenção / Passagem de Turno"
+            title="Copiar resumo de diagnóstico completo"
           >
             {copiedOm ? <CheckCircleIcon size={12} color="#ffffff" /> : <CopyIcon size={12} color="#ffffff" />}
-            <span>{copiedOm ? 'Resumo copiado!' : 'Copiar Resumo OM'}</span>
+            <span>{copiedOm ? 'Resumo copiado!' : 'Copiar Resumo'}</span>
           </button>
 
           {canIsolatePath && (
