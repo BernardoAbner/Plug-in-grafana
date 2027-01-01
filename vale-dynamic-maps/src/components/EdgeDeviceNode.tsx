@@ -14,6 +14,7 @@ import {
   WrenchIcon,
   XCircleIcon,
 } from './icons/TopologyIcons';
+import { usePopoverActions } from './PopoverContext';
 
 export interface EdgeDeviceNodeData extends Record<string, unknown> {
   device: EdgeDevice;
@@ -287,7 +288,23 @@ export interface EdgeDeviceLinkData extends Record<string, unknown> {
 
 export type EdgeDeviceFlowEdge = Edge<EdgeDeviceLinkData, 'edgeDeviceEdge'>;
 
+function makePointerAnchorRect(clientX: number, clientY: number): DOMRect {
+  return {
+    x: clientX - 8,
+    y: clientY - 8,
+    left: clientX - 8,
+    top: clientY - 8,
+    right: clientX + 8,
+    bottom: clientY + 8,
+    width: 16,
+    height: 16,
+    toJSON: () => ({}),
+  } as DOMRect;
+}
+
 const EdgeDeviceLinkComponent: React.FC<EdgeProps<EdgeDeviceFlowEdge>> = ({ id, data }) => {
+  const { togglePin } = usePopoverActions();
+
   if (!data) {
     return null;
   }
@@ -307,8 +324,9 @@ const EdgeDeviceLinkComponent: React.FC<EdgeProps<EdgeDeviceFlowEdge>> = ({ id, 
     isMismatch,
     isCableMoved,
     tokens,
-    onSelectDevice,
   } = data;
+
+  const linkPopoverId = `edge-dev-link:${deviceId}`;
 
   const isCrit = status === 'down' || isMismatch;
   const isWarn = !isCrit && (status === 'warning' || isCableMoved);
@@ -398,6 +416,18 @@ const EdgeDeviceLinkComponent: React.FC<EdgeProps<EdgeDeviceFlowEdge>> = ({ id, 
 
   return (
     <>
+      <path
+        d={svgPath}
+        fill="none"
+        stroke="transparent"
+        strokeWidth={16}
+        style={{ cursor: 'pointer' }}
+        data-vale-popover-trigger={linkPopoverId}
+        onClick={(e) => {
+          e.stopPropagation();
+          togglePin(linkPopoverId, makePointerAnchorRect(e.clientX, e.clientY));
+        }}
+      />
       <BaseEdge
         id={id}
         path={svgPath}
@@ -406,14 +436,16 @@ const EdgeDeviceLinkComponent: React.FC<EdgeProps<EdgeDeviceFlowEdge>> = ({ id, 
           stroke: strokeColor,
           strokeWidth,
           strokeDasharray,
+          pointerEvents: 'none',
         }}
       />
       <EdgeLabelRenderer>
         <div
           className="nodrag nopan"
+          data-vale-popover-trigger={linkPopoverId}
           onClick={(e) => {
             e.stopPropagation();
-            onSelectDevice?.(deviceId);
+            togglePin(linkPopoverId, e.currentTarget.getBoundingClientRect());
           }}
           style={{
             position: 'absolute',

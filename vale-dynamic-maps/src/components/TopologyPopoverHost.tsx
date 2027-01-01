@@ -12,6 +12,7 @@ import {
 import { TopologyThemeTokens } from '../theme/tokens';
 import { formatEdgeBps } from '../utils/edgeLabelLayout';
 import { GraphAnalysisResult, TopologyIncident } from '../utils/graphIntelligence';
+import { classifyEdgeDeviceDuplex } from '../utils/searchMatcher';
 import { FloatingPopover } from './FloatingPopover';
 import { EdgeDevicesPopover } from './EdgeDevicesPopover';
 import { IncidentsPopover } from './IncidentsPopover';
@@ -331,6 +332,198 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
       />
+    );
+  }
+
+  // 2b) POPOVER DE ENLACE DE DISPOSITIVO DE BORDA (edge-dev-link:<deviceId>)
+  if (active.id.startsWith('edge-dev-link:')) {
+    const devId = active.id.slice('edge-dev-link:'.length);
+    const dev = edgeDevices.find((d) => d.device_id === devId);
+    if (!dev) {
+      return null;
+    }
+    const parentNode = nodes.find((n) => n.node_id === dev.parent_node_id);
+    const dTel = byDeviceId[dev.device_id];
+    const status = dTel?.status ?? 'nodata';
+    const dupClass = classifyEdgeDeviceDuplex(dev.speed_mbps, dev.duplex);
+    const isMismatch = dupClass === 'duplex_mismatch';
+    const isLegacy10m = dupClass === 'legacy_10m_half' || dupClass === 'legacy_10m_full';
+    const isCableMoved = Boolean(dTel?.cableMovedSuspected);
+
+    const pLower = (dev.switch_port || '').trim().toLowerCase();
+    const mediaLabel =
+      pLower.includes('rf') || pLower.includes('wlan') || pLower.includes('radio')
+        ? 'Rádio RF'
+        : dev.speed_mbps >= 10_000 || pLower.startsWith('te')
+        ? 'FO Monomodo 10Gb'
+        : dev.speed_mbps >= 1_000 || pLower.startsWith('gi')
+        ? 'FO Multimodo 1Gb'
+        : dev.speed_mbps > 0
+        ? `Cabo UTP (${dev.speed_mbps}M)`
+        : 'Cabo UTP';
+
+    const hasTraffic = dTel?.portRxBps !== undefined || dTel?.portTxBps !== undefined;
+    const maxBps = hasTraffic ? Math.max(dTel?.portRxBps ?? 0, dTel?.portTxBps ?? 0) : undefined;
+    const nominalBps = dev.speed_mbps > 0 ? dev.speed_mbps * 1_000_000 : 100_000_000;
+    const utilPct = maxBps !== undefined ? Math.min(100, (maxBps / nominalBps) * 100) : undefined;
+
+    const accent =
+      status === 'down' || isMismatch
+        ? tokens.critical
+        : status === 'warning' || isCableMoved || (dTel?.portErrors ?? 0) > 0
+        ? tokens.warning
+        : status === 'up'
+        ? tokens.ok
+        : tokens.nodata;
+
+    const statusLabel =
+      status === 'down'
+        ? 'FORA (Down)'
+        : isMismatch
+        ? 'Alerta L1 (100M Half Mismatch)'
+        : isCableMoved
+        ? 'Alerta L2/L3 (Cabo movido?)'
+        : status === 'warning'
+        ? 'Alerta / Degradação'
+        : status === 'up'
+        ? 'Operacional (OK)'
+        : 'Sem dados';
+
+    const icon =
+      status === 'down' || isMismatch ? (
+        <XCircleIcon size={16} color={accent} />
+      ) : status === 'warning' || isCableMoved || (dTel?.portErrors ?? 0) > 0 ? (
+        <AlertTriangleIcon size={16} color={accent} />
+      ) : (
+        <CheckCircleIcon size={16} color={accent} />
+      );
+
+    const parentLabel = parentNode?.label || parentNode?.hostname || dev.parent_node_id;
+
+    return (
+      <FloatingPopover
+        id={active.id}
+        open
+        mode={active.mode}
+        anchorRect={effectiveAnchorRect}
+        followMapAnchor={isCanvasAnchored}
+        preferredPlacement="top"
+        minWidth={200}
+        maxWidth={280}
+        maxHeightVh={50}
+        title={
+          <span style={{ fontFamily: MONO_FONT }}>
+            {dev.switch_port || '?'} ↔ {dev.name}
+          </span>
+        }
+        subtitle={`${parentLabel} · ${dev.ip || 'sem IP'}`}
+        titleIcon={icon}
+        accentColor={accent}
+        tokens={tokens}
+        onClose={handleClose}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+      >
+        <div className={metricGridClass}>
+          <div className={metricBoxClass}>
+            <span className={metricLabelClass}>Status do Enlace</span>
+            <span className={metricValClass} style={{ color: accent }}>
+              {statusLabel}
+            </span>
+          </div>
+          <div className={metricBoxClass}>
+            <span className={metricLabelClass}>Mídia Física</span>
+            <span className={metricValClass}>{mediaLabel}</span>
+          </div>
+          <div className={metricBoxClass}>
+            <span className={metricLabelClass}>Velocidade / Duplex</span>
+            <span
+              className={metricMonoValClass}
+              style={{ color: isMismatch ? tokens.critical : tokens.textPrimary }}
+            >
+              {dev.speed_mbps > 0 ? `${dev.speed_mbps} Mbps` : 'Auto'} · {dev.duplex || 'N/D'}
+              {isLegacy10m ? ' (Legado)' : ''}
+            </span>
+          </div>
+          <div className={metricBoxClass}>
+            <span className={metricLabelClass}>Porta no Switch</span>
+            <span className={metricMonoValClass}>
+              {dev.switch_port || 'N/D'} ·{' '}
+              {dTel?.portOperStatus === 1
+                ? 'L1 UP'
+                : dTel?.portOperStatus === 2
+                ? 'L1 DOWN'
+                : 'N/D'}
+            </span>
+          </div>
+          <div className={metricBoxClass}>
+            <span className={metricLabelClass}>Tráfego RX / TX</span>
+            <span className={metricMonoValClass}>
+              {hasTraffic
+                ? `${formatEdgeBps(dTel?.portRxBps)} / ${formatEdgeBps(dTel?.portTxBps)}`
+                : 'Sem coleta SNMP'}
+            </span>
+          </div>
+          <div className={metricBoxClass}>
+            <span className={metricLabelClass}>Utilização / Erros L1</span>
+            <span
+              className={metricMonoValClass}
+              style={{ color: (dTel?.portErrors ?? 0) > 0 ? tokens.warning : tokens.textPrimary }}
+            >
+              {utilPct !== undefined ? `${utilPct.toFixed(1)}%` : '—'} · CRC {dTel?.portErrors ?? 0}
+            </span>
+          </div>
+        </div>
+
+        {isMismatch && (
+          <div className={calloutClass(tokens.critical)} style={{ marginTop: 6 }}>
+            <AlertTriangleIcon size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              <strong>100M Half-Duplex Mismatch (IEEE 802.3u):</strong> negociando em Half-Duplex a 100
+              Mbps — alto risco de colisões tardias e erros CRC.
+            </span>
+          </div>
+        )}
+
+        {isCableMoved && (
+          <div className={calloutClass(tokens.warning)} style={{ marginTop: 6 }}>
+            <AlertTriangleIcon size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+            <span>
+              <strong>Suspeita de cabo movido:</strong> o ativo responde ICMP, mas a porta{' '}
+              <code>{dev.switch_port}</code> está <code>DOWN</code> no switch pai.
+            </span>
+          </div>
+        )}
+
+        {onOpenEdgeDeviceDrawer && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+            <button
+              type="button"
+              onClick={() => {
+                closePopover();
+                onOpenEdgeDeviceDrawer(dev);
+              }}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                height: 26,
+                padding: '0 10px',
+                borderRadius: 6,
+                fontSize: 11,
+                fontWeight: 700,
+                background: tokens.valeAccent,
+                border: `1px solid ${tokens.valeAccent}`,
+                color: '#ffffff',
+                cursor: 'pointer',
+              }}
+            >
+              <SidebarPanelIcon size={12} color="#ffffff" />
+              <span>Abrir Painel Lateral</span>
+            </button>
+          </div>
+        )}
+      </FloatingPopover>
     );
   }
 
