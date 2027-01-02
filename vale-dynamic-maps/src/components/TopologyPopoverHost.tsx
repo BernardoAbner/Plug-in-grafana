@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { useStore } from '@xyflow/react';
 import { css } from '@emotion/css';
 import {
@@ -133,54 +133,60 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
 
   // Salva a âncora em coordenadas do mundo do mapa no momento em que o popover é aberto,
   // para que ele acompanhe fisicamente o elemento no mapa durante pan/zoom em vez de seguir a tela.
-  const worldAnchorRef = useRef<{
+  const [anchorGeometry, setAnchorGeometry] = useState<{
     id: string;
     rawRect: DOMRect;
-    left: number;
-    top: number;
-    right: number;
-    bottom: number;
+    world: { left: number; top: number; right: number; bottom: number };
+    canvasRect: { left: number; top: number; right: number; bottom: number };
   } | null>(null);
 
   const isCanvasAnchored = Boolean(
-    active &&
-      active.id !== 'header-alerts' &&
-      active.id !== 'header-edge-devices' &&
-      canvasContainerRef?.current
+    active && active.id !== 'header-alerts' && active.id !== 'header-edge-devices'
   );
 
-  if (active && isCanvasAnchored && canvasContainerRef?.current) {
-    if (
-      !worldAnchorRef.current ||
-      worldAnchorRef.current.id !== active.id ||
-      worldAnchorRef.current.rawRect !== active.anchorRect
-    ) {
-      const cRect = canvasContainerRef.current.getBoundingClientRect();
+  useLayoutEffect(() => {
+    if (!active || !isCanvasAnchored || !canvasContainerRef?.current) {
+      setAnchorGeometry((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const cRect = canvasContainerRef.current.getBoundingClientRect();
+    const canvasBox = { left: cRect.left, top: cRect.top, right: cRect.right, bottom: cRect.bottom };
+    setAnchorGeometry((prev) => {
+      if (prev && prev.id === active.id && prev.rawRect === active.anchorRect) {
+        return { ...prev, canvasRect: canvasBox };
+      }
       const [tx, ty, zoom] = transform;
       const safeZoom = zoom || 1;
-      worldAnchorRef.current = {
+      return {
         id: active.id,
         rawRect: active.anchorRect,
-        left: (active.anchorRect.left - cRect.left - tx) / safeZoom,
-        top: (active.anchorRect.top - cRect.top - ty) / safeZoom,
-        right: (active.anchorRect.right - cRect.left - tx) / safeZoom,
-        bottom: (active.anchorRect.bottom - cRect.top - ty) / safeZoom,
+        world: {
+          left: (active.anchorRect.left - cRect.left - tx) / safeZoom,
+          top: (active.anchorRect.top - cRect.top - ty) / safeZoom,
+          right: (active.anchorRect.right - cRect.left - tx) / safeZoom,
+          bottom: (active.anchorRect.bottom - cRect.top - ty) / safeZoom,
+        },
+        canvasRect: canvasBox,
       };
-    }
-  } else if (!active) {
-    worldAnchorRef.current = null;
-  }
+    });
+  }, [active, isCanvasAnchored, canvasContainerRef, transform]);
 
   let effectiveAnchorRect = active?.anchorRect ?? null;
   let anchorOutsideCanvas = false;
 
-  if (active && isCanvasAnchored && worldAnchorRef.current && canvasContainerRef?.current) {
-    const cRect = canvasContainerRef.current.getBoundingClientRect();
+  if (
+    active &&
+    isCanvasAnchored &&
+    anchorGeometry &&
+    anchorGeometry.id === active.id &&
+    anchorGeometry.rawRect === active.anchorRect
+  ) {
+    const cRect = anchorGeometry.canvasRect;
     const [tx, ty, zoom] = transform;
-    const left = cRect.left + worldAnchorRef.current.left * zoom + tx;
-    const top = cRect.top + worldAnchorRef.current.top * zoom + ty;
-    const right = cRect.left + worldAnchorRef.current.right * zoom + tx;
-    const bottom = cRect.top + worldAnchorRef.current.bottom * zoom + ty;
+    const left = cRect.left + anchorGeometry.world.left * zoom + tx;
+    const top = cRect.top + anchorGeometry.world.top * zoom + ty;
+    const right = cRect.left + anchorGeometry.world.right * zoom + tx;
+    const bottom = cRect.top + anchorGeometry.world.bottom * zoom + ty;
     effectiveAnchorRect = {
       x: left,
       y: top,
@@ -220,18 +226,20 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
 
   const metricGridClass = css`
     display: grid;
-    grid-template-columns: repeat(2, minmax(78px, 1fr));
-    gap: 4px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
   `;
 
   const metricBoxClass = css`
-    padding: 4px 6px;
+    padding: 5px 7px;
     border-radius: 5px;
     background: ${tokens.surfaceBg};
     border: 1px solid ${tokens.surfaceBorder};
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
+    min-width: 0;
+    overflow: hidden;
   `;
 
   const metricLabelClass = css`
@@ -248,6 +256,8 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
     color: ${tokens.textPrimary};
     font-variant-numeric: tabular-nums;
     line-height: 1.25;
+    overflow-wrap: break-word;
+    word-break: break-word;
   `;
 
   const metricMonoValClass = css`
@@ -257,7 +267,9 @@ export const TopologyPopoverHost: React.FC<TopologyPopoverHostProps> = ({
     font-variant-numeric: tabular-nums;
     color: ${tokens.textPrimary};
     line-height: 1.25;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: break-word;
   `;
 
   const calloutClass = (color: string, dashed = false) => css`

@@ -5,7 +5,7 @@
   "timezone": "browser",
   "schemaVersion": 40,
   "version": 1,
-  "refresh": "30s",
+  "refresh": "60s",
   "editable": true,
   "time": {
     "from": "now-15m",
@@ -64,7 +64,7 @@
         "showGrid": true,
         "defaultVisualLayer": "operation",
         "edgeLineStyle": "smoothstep",
-        "simulationPreset": "incident_demo",
+        "simulationPreset": "off",
         "trafficWarnPct": 70,
         "trafficCritPct": 85,
         "nodesQueryRefId": "A",
@@ -146,7 +146,29 @@
           "options": {
             "showDisabledItems": false,
             "skipEmptyValues": true,
-            "disableDataAlignment": false
+            "disableDataAlignment": true
+          }
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "alexanderzobnin-zabbix-datasource",
+            "uid": "__ZABBIX_UID__"
+          },
+          "queryType": "2",
+          "resultFormat": "table",
+          "group": {
+            "filter": "__ZABBIX_GROUP__"
+          },
+          "host": {
+            "filter": "/.*/"
+          },
+          "options": {
+            "showProblems": "problems",
+            "severities": [false, false, true, true, true, true],
+            "acknowledged": 2,
+            "hostsInMaintenance": true,
+            "limitProblems": 100
           }
         }
       ]

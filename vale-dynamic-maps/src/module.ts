@@ -1,8 +1,9 @@
 import { PanelPlugin } from '@grafana/data';
 import { TopologyPanel } from './components/TopologyPanel';
+import { withTopologyErrorBoundary } from './components/TopologyErrorBoundary';
 import { DEFAULT_COLUMN_MAPPING, DEFAULT_ZABBIX_PATTERNS, TopologyPanelOptions } from './types';
 
-export const plugin = new PanelPlugin<TopologyPanelOptions>(TopologyPanel).setPanelOptions((builder) => {
+export const plugin = new PanelPlugin<TopologyPanelOptions>(withTopologyErrorBoundary(TopologyPanel)).setPanelOptions((builder) => {
   return builder
     .addRadio({
       path: 'defaultTheme',

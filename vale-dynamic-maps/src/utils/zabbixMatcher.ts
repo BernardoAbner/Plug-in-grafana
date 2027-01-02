@@ -10,6 +10,7 @@ import {
   TopologyEdge,
   TopologyNode,
   ZabbixPatternOptions,
+  ZabbixProblemItem,
 } from '../types';
 import { extractInterfaceFromMetricName, interfacesMatch, normalizeInterfaceName } from './interfaceNormalizer';
 
@@ -73,6 +74,115 @@ function isTopologyTableFrame(frame: DataFrame): boolean {
   return false;
 }
 
+function isZabbixProblemsFrame(frame: DataFrame): boolean {
+  const names = new Set(frame.fields.map((f) => f.name.toLowerCase().trim()));
+  const hasHost = names.has('host') || names.has('hostname') || names.has('hosts');
+  const hasProblem = names.has('problem') || names.has('description') || names.has('trigger');
+  return hasHost && hasProblem;
+}
+
+function parseZabbixSeverity(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(0, Math.min(5, Math.round(raw)));
+  }
+  const s = String(raw ?? '').trim().toLowerCase();
+  const num = Number(s);
+  if (s !== '' && Number.isFinite(num)) {
+    return Math.max(0, Math.min(5, Math.round(num)));
+  }
+  if (s.includes('disaster')) {
+    return 5;
+  }
+  if (s.includes('high') || s.includes('alta') || s.includes('crit')) {
+    return 4;
+  }
+  if (s.includes('average') || s.includes('média') || s.includes('media')) {
+    return 3;
+  }
+  if (s.includes('warn') || s.includes('atenção') || s.includes('atencao')) {
+    return 2;
+  }
+  if (s.includes('info')) {
+    return 1;
+  }
+  return 2;
+}
+
+function parseZabbixAck(raw: unknown): boolean {
+  if (typeof raw === 'boolean') {
+    return raw;
+  }
+  const s = String(raw ?? '').trim().toLowerCase();
+  return s === '1' || s === 'true' || s === 'yes' || s === 'sim' || s === 'acknowledged';
+}
+
+/**
+ * Extrai Triggers/Problems ativos de DataFrames retornados pelo `alexanderzobnin-zabbix-datasource`
+ * no modo Problems (`queryType: "2"`). 100% plug-and-play com qualquer template Zabbix.
+ */
+export function extractZabbixProblems(series: DataFrame[]): { problems: ZabbixProblemItem[]; maxTimeMs?: number } {
+  const problems: ZabbixProblemItem[] = [];
+  let maxTimeMs: number | undefined;
+
+  for (const frame of series) {
+    if (!frame || frame.length === 0 || !isZabbixProblemsFrame(frame)) {
+      continue;
+    }
+    const fieldByLower = new Map<string, Field>();
+    for (const f of frame.fields) {
+      fieldByLower.set(f.name.toLowerCase().trim(), f);
+    }
+
+    const hostField = fieldByLower.get('host') || fieldByLower.get('hostname') || fieldByLower.get('hosts');
+    const probField = fieldByLower.get('problem') || fieldByLower.get('description') || fieldByLower.get('trigger');
+    const sevField = fieldByLower.get('severity') || fieldByLower.get('priority');
+    const ackField = fieldByLower.get('acknowledged') || fieldByLower.get('ack');
+    const opdataField = fieldByLower.get('operational data') || fieldByLower.get('opdata');
+    const timeField = fieldByLower.get('time') || fieldByLower.get('clock') || fieldByLower.get('last change');
+    const eventField = fieldByLower.get('eventid') || fieldByLower.get('event id') || fieldByLower.get('id');
+
+    if (!hostField || !probField) {
+      continue;
+    }
+
+    for (let i = 0; i < frame.length; i++) {
+      const host = String(hostField.values[i] ?? '').trim();
+      const problem = String(probField.values[i] ?? '').trim();
+      if (!host || !problem) {
+        continue;
+      }
+      const severity = sevField ? parseZabbixSeverity(sevField.values[i]) : 2;
+      const acknowledged = ackField ? parseZabbixAck(ackField.values[i]) : false;
+      const opdata = opdataField ? String(opdataField.values[i] ?? '').trim() || undefined : undefined;
+      const eventId = eventField ? String(eventField.values[i] ?? '').trim() || undefined : undefined;
+
+      let timeMs: number | undefined;
+      if (timeField) {
+        const rawT = timeField.values[i];
+        const numT = typeof rawT === 'number' ? rawT : Number(rawT);
+        if (Number.isFinite(numT) && numT > 1_000_000_000) {
+          timeMs = numT < 10_000_000_000 ? numT * 1000 : numT;
+          if (maxTimeMs === undefined || timeMs > maxTimeMs) {
+            maxTimeMs = timeMs;
+          }
+        }
+      }
+
+      problems.push({
+        eventId,
+        host,
+        problem,
+        severity,
+        acknowledged,
+        opdata,
+        timeMs,
+      });
+    }
+  }
+
+  return { problems, maxTimeMs };
+}
+
 /**
  * Extrai séries numéricas de telemetria Zabbix (suporta History e Trends: Value, avg, min, max)
  * sem jamais fazer fallback cruzado por refId.
@@ -82,7 +192,7 @@ function extractTelemetryItems(series: DataFrame[]): { items: ExtractedSeriesIte
   let maxTimeMs: number | undefined;
 
   for (const frame of series) {
-    if (!frame || frame.length === 0 || isTopologyTableFrame(frame)) {
+    if (!frame || frame.length === 0 || isTopologyTableFrame(frame) || isZabbixProblemsFrame(frame)) {
       continue;
     }
 
@@ -243,7 +353,24 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
     rfSnr: compileRegex(patterns.rfSnrPattern),
   };
 
-  const { items, maxTimeMs } = extractTelemetryItems(input.series);
+  const { items, maxTimeMs: itemsMaxTimeMs } = extractTelemetryItems(input.series);
+  const { problems: zabbixProblems, maxTimeMs: problemsMaxTimeMs } = extractZabbixProblems(input.series);
+  const maxTimeMs =
+    itemsMaxTimeMs !== undefined && problemsMaxTimeMs !== undefined
+      ? Math.max(itemsMaxTimeMs, problemsMaxTimeMs)
+      : itemsMaxTimeMs ?? problemsMaxTimeMs;
+
+  const problemsByHostLower = new Map<string, ZabbixProblemItem[]>();
+  for (const p of zabbixProblems) {
+    const key = p.host.trim().toLowerCase();
+    if (!key) {
+      continue;
+    }
+    const list = problemsByHostLower.get(key) ?? [];
+    list.push(p);
+    problemsByHostLower.set(key, list);
+  }
+
   const byNodeId: Record<string, SwitchTelemetry> = {};
 
   for (const node of input.nodes) {
@@ -351,6 +478,22 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
       sw.status = 'up';
     } else {
       sw.status = 'nodata';
+    }
+
+    // Triggers/Problems ativos do Zabbix associados ao switch
+    const hostProblems = [
+      ...(problemsByHostLower.get(hostLower) ?? []),
+      ...(ipLower && ipLower !== hostLower ? problemsByHostLower.get(ipLower) ?? [] : []),
+    ];
+    if (hostProblems.length > 0) {
+      sw.activeProblems = hostProblems;
+      if (hostProblems.every((p) => p.acknowledged)) {
+        sw.acknowledged = true;
+      }
+      const hasActionableTrigger = hostProblems.some((p) => p.severity >= 2);
+      if (hasActionableTrigger && (sw.status === 'up' || sw.status === 'nodata')) {
+        sw.status = 'warning';
+      }
     }
 
     byNodeId[node.node_id] = sw;
@@ -502,6 +645,21 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
         ? (parentPort.inErrors ?? 0) + (parentPort.outErrors ?? 0) + (parentPort.inDiscards ?? 0)
         : undefined;
 
+    // Triggers/Problems ativos do Zabbix associados ao dispositivo de borda
+    const devProblems = [
+      ...(targetHost ? problemsByHostLower.get(targetHost) ?? [] : []),
+      ...(targetIp && targetIp !== targetHost ? problemsByHostLower.get(targetIp) ?? [] : []),
+    ];
+    if (devProblems.length > 0) {
+      if (devProblems.every((p) => p.acknowledged)) {
+        acknowledged = true;
+      }
+      const maxSev = Math.max(...devProblems.map((p) => p.severity));
+      if (maxSev >= 2 && (devStatus === 'up' || devStatus === 'nodata')) {
+        devStatus = 'warning';
+      }
+    }
+
     byDeviceId[dev.device_id] = {
       status: devStatus,
       cableMovedSuspected,
@@ -516,6 +674,7 @@ export function matchZabbixTelemetry(input: MatchTelemetryInput): TelemetryIndex
       portTxBps: parentPort?.txBps,
       portErrors,
       customMetrics: customMetrics.length > 0 ? customMetrics : undefined,
+      activeProblems: devProblems.length > 0 ? devProblems : undefined,
     };
   }
 

@@ -135,21 +135,29 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
   onOpenEdgeTopology,
   onClose,
 }) => {
-  const [history, setHistory] = useState<EdgeDeviceHistoryBundle | null>(null);
-  const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
+  const [historyState, setHistoryState] = useState<{
+    deviceId: string;
+    data: EdgeDeviceHistoryBundle | null;
+  }>({ deviceId: '', data: null });
   const [copiedOm, setCopiedOm] = useState<boolean>(false);
+  const [prevDeviceId, setPrevDeviceId] = useState<string>(device.device_id);
+  if (prevDeviceId !== device.device_id) {
+    setPrevDeviceId(device.device_id);
+    setCopiedOm(false);
+  }
+  const history = historyState.deviceId === device.device_id ? historyState.data : null;
+  const loadingHistory = historyState.deviceId !== device.device_id;
 
   const status = tel?.status ?? 'nodata';
   const inMaint = Boolean(tel?.inMaintenance || device.in_maintenance);
   const isAck = Boolean(tel?.acknowledged || device.acknowledged);
+  const activeProblems = tel?.activeProblems ?? [];
+  const hasCritTrigger = activeProblems.some((p) => p.severity >= 4);
+  const hasWarnTrigger = activeProblems.some((p) => p.severity >= 2);
   const dupClass = classifyEdgeDeviceDuplex(device.speed_mbps, device.duplex);
-  const isMismatch = dupClass === 'duplex_mismatch';
+  const isMismatch = hasCritTrigger;
   const isLegacy10m = dupClass === 'legacy_10m_half' || dupClass === 'legacy_10m_full';
   const isCableMoved = Boolean(tel?.cableMovedSuspected);
-
-  useEffect(() => {
-    setCopiedOm(false);
-  }, [device.device_id]);
 
   const deviceProfile = useMemo(
     () => resolveDeviceTypeProfile(device.device_type, edgeDeviceProfilesJson),
@@ -158,7 +166,6 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
 
   useEffect(() => {
     let cancelled = false;
-    setLoadingHistory(true);
 
     fetchOnDemandEdgeDeviceHistory({
       device,
@@ -172,14 +179,12 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
     })
       .then((res) => {
         if (!cancelled) {
-          setHistory(res);
-          setLoadingHistory(false);
+          setHistoryState({ deviceId: device.device_id, data: res });
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setHistory(null);
-          setLoadingHistory(false);
+          setHistoryState({ deviceId: device.device_id, data: null });
         }
       });
 
@@ -214,9 +219,9 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
 
   const accent = inMaint
     ? tokens.blocked
-    : status === 'down' || isMismatch
+    : status === 'down' || hasCritTrigger
     ? tokens.critical
-    : status === 'warning' || isCableMoved
+    : status === 'warning' || isCableMoved || hasWarnTrigger
     ? tokens.warning
     : status === 'up'
     ? tokens.ok
@@ -226,10 +231,12 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
     ? 'EM MANUTENÇÃO (OM)'
     : status === 'down'
     ? 'FORA (OFFLINE)'
-    : isMismatch
-    ? 'ALERTA L1 (100M HALF MISMATCH)'
+    : hasCritTrigger
+    ? `TRIGGER CRÍTICA ZABBIX (${activeProblems.length})`
     : isCableMoved
     ? 'ALERTA L2/L3 (CABO MOVIDO?)'
+    : hasWarnTrigger
+    ? `ALERTA ZABBIX (${activeProblems.length})`
     : status === 'warning'
     ? 'ALERTA / DEGRADAÇÃO'
     : status === 'up'
@@ -465,26 +472,32 @@ export const EdgeDeviceSideDrawer: React.FC<EdgeDeviceSideDrawerProps> = ({
         }}
       >
         {/* Alertas Físicos / L2-L3 */}
-        {isMismatch && (
+        {activeProblems.length > 0 && (
           <div
             style={{
               padding: '7px 9px',
               borderRadius: 7,
               fontSize: 11.5,
               fontWeight: 600,
-              background: `color-mix(in srgb, ${tokens.critical} 12%, transparent)`,
-              border: `1px solid color-mix(in srgb, ${tokens.critical} 48%, transparent)`,
-              color: tokens.critical,
+              background: `color-mix(in srgb, ${hasCritTrigger ? tokens.critical : tokens.warning} 12%, transparent)`,
+              border: `1px solid color-mix(in srgb, ${hasCritTrigger ? tokens.critical : tokens.warning} 48%, transparent)`,
+              color: hasCritTrigger ? tokens.critical : tokens.warning,
               display: 'flex',
-              alignItems: 'flex-start',
-              gap: 6,
+              flexDirection: 'column',
+              gap: 4,
             }}
           >
-            <AlertTriangleIcon size={14} style={{ marginTop: 1 }} />
-            <span>
-              <strong>Duplex Mismatch (100 Mbps Half-Duplex):</strong> defeito físico IEEE 802.3u entre
-              um lado fixo e outro em Auto, causando colisões tardias e erros CRC sob carga.
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <AlertTriangleIcon size={14} />
+              <strong>Triggers Ativas no Zabbix ({activeProblems.length})</strong>
+            </div>
+            {activeProblems.slice(0, 4).map((p, i) => (
+              <div key={`${p.eventId ?? i}-${p.problem}`} style={{ fontSize: 11, fontWeight: 500, paddingLeft: 20 }}>
+                • {p.problem}
+                {p.opdata ? ` (${p.opdata})` : ''}
+                {p.acknowledged ? ' [ACK]' : ''}
+              </div>
+            ))}
           </div>
         )}
 

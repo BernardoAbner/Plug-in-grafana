@@ -167,11 +167,23 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<DrawerTab>('health');
   const [selectedPortKey, setSelectedPortKey] = useState<string>('ALL');
-  const [history, setHistory] = useState<SwitchHistoryBundle | null>(null);
-  const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
+  const [historyState, setHistoryState] = useState<{
+    nodeId: string;
+    data: SwitchHistoryBundle | null;
+  }>({ nodeId: '', data: null });
   const [copiedOm, setCopiedOm] = useState<boolean>(false);
   const [edgeSearch, setEdgeSearch] = useState<string>('');
   const [edgeFilter, setEdgeFilter] = useState<EdgeStatusFilter>('all');
+  const [prevNodeId, setPrevNodeId] = useState<string>(node.node_id);
+  if (prevNodeId !== node.node_id) {
+    setPrevNodeId(node.node_id);
+    setSelectedPortKey('ALL');
+    setEdgeSearch('');
+    setEdgeFilter('all');
+    setCopiedOm(false);
+  }
+  const history = historyState.nodeId === node.node_id ? historyState.data : null;
+  const loadingHistory = historyState.nodeId !== node.node_id;
 
   const nodeMap = useMemo(() => new Map(allNodes.map((n) => [n.node_id, n])), [allNodes]);
   const tel = byNodeId[node.node_id];
@@ -195,18 +207,9 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
     [edgeDevices, node.node_id]
   );
 
-  // Reseta filtros locais ao trocar de switch
-  useEffect(() => {
-    setSelectedPortKey('ALL');
-    setEdgeSearch('');
-    setEdgeFilter('all');
-    setCopiedOm(false);
-  }, [node.node_id]);
-
   // Consulta sob demanda via getDataSourceSrv() apenas para o switch aberto no Drawer
   useEffect(() => {
     let cancelled = false;
-    setLoadingHistory(true);
 
     fetchOnDemandSwitchHistory({
       node,
@@ -218,14 +221,12 @@ export const SwitchSideDrawer: React.FC<SwitchSideDrawerProps> = ({
     })
       .then((res) => {
         if (!cancelled) {
-          setHistory(res);
-          setLoadingHistory(false);
+          setHistoryState({ nodeId: node.node_id, data: res });
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setHistory(null);
-          setLoadingHistory(false);
+          setHistoryState({ nodeId: node.node_id, data: null });
         }
       });
 

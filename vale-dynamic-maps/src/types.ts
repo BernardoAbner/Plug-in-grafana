@@ -81,6 +81,17 @@ export interface PortTelemetry {
   isRepAlt?: boolean; // Detectado via [REP ALT] na description ({#IFALIAS}) ou contrato
 }
 
+export interface ZabbixProblemItem {
+  eventId?: string;
+  host: string;
+  problem: string;
+  /** Severidade Zabbix 0..5 (2=Warning, 3=Average, 4=High, 5=Disaster) */
+  severity: number;
+  acknowledged?: boolean;
+  opdata?: string;
+  timeMs?: number;
+}
+
 export interface SwitchTelemetry {
   matchedBy?: 'hostname' | 'ip';
   status: OperationalStatus;
@@ -97,6 +108,8 @@ export interface SwitchTelemetry {
   rfRssi?: number;
   rfSnr?: number;
   ports: Record<string, PortTelemetry>;
+  /** Triggers/Problems ativos retornados pelo datasource Zabbix (queryType=2) */
+  activeProblems?: ZabbixProblemItem[];
 }
 
 export interface EdgeTelemetry {
@@ -133,6 +146,8 @@ export interface EdgeDeviceTelemetry {
   portTxBps?: number;
   portErrors?: number;
   customMetrics?: EdgeDeviceCustomMetric[];
+  /** Triggers/Problems ativos retornados pelo datasource Zabbix (queryType=2) */
+  activeProblems?: ZabbixProblemItem[];
 }
 
 export interface ColumnMappingOptions {

@@ -480,9 +480,33 @@ export function computeStructuredTopologyLayout(
     Array.from(accessByRing.values()).flatMap((list) => list.map((n) => n.node_id))
   );
 
-  // Ordenação preliminar de CORE e DIST
+  // Ordenação preliminar de CORE e DIST (em topologias Multi-CORE, alinha DIST ao CORE pai)
   coreNodes.sort((a, b) => a.x - b.x || naturalCmp(a.hostname || a.node_id, b.hostname || b.node_id));
-  distNodes.sort((a, b) => a.x - b.x || naturalCmp(a.hostname || a.node_id, b.hostname || b.node_id));
+  const coreRankByNodeId = new Map<string, number>();
+  coreNodes.forEach((n, idx) => coreRankByNodeId.set(n.node_id, idx));
+
+  const avgCoreRankForNode = (nodeId: string): number => {
+    const ranks: number[] = [];
+    for (const e of edges) {
+      if (e.source_id === nodeId && coreSet.has(e.target_id)) {
+        ranks.push(coreRankByNodeId.get(e.target_id) ?? 0);
+      } else if (e.target_id === nodeId && coreSet.has(e.source_id)) {
+        ranks.push(coreRankByNodeId.get(e.source_id) ?? 0);
+      }
+    }
+    return ranks.length > 0 ? ranks.reduce((a, v) => a + v, 0) / ranks.length : Number.POSITIVE_INFINITY;
+  };
+
+  distNodes.sort((a, b) => {
+    if (coreNodes.length > 1) {
+      const ca = avgCoreRankForNode(a.node_id);
+      const cb = avgCoreRankForNode(b.node_id);
+      if (Number.isFinite(ca) && Number.isFinite(cb) && Math.abs(ca - cb) > 0.01) {
+        return ca - cb;
+      }
+    }
+    return a.x - b.x || naturalCmp(a.hostname || a.node_id, b.hostname || b.node_id);
+  });
 
   const upstreamRankByNodeId = new Map<string, number>();
   coreNodes.forEach((n, idx) => upstreamRankByNodeId.set(n.node_id, idx));
@@ -493,16 +517,23 @@ export function computeStructuredTopologyLayout(
   for (const [ringId, rNodes] of accessByRing.entries()) {
     const memberSet = new Set(rNodes.map((n) => n.node_id));
     const connectedDistIndices: number[] = [];
+    const connectedCoreIndices: number[] = [];
     for (const e of edges) {
       if (memberSet.has(e.source_id) && distSet.has(e.target_id)) {
         connectedDistIndices.push(upstreamRankByNodeId.get(e.target_id) ?? 0);
       } else if (memberSet.has(e.target_id) && distSet.has(e.source_id)) {
         connectedDistIndices.push(upstreamRankByNodeId.get(e.source_id) ?? 0);
+      } else if (memberSet.has(e.source_id) && coreSet.has(e.target_id)) {
+        connectedCoreIndices.push(coreRankByNodeId.get(e.target_id) ?? 0);
+      } else if (memberSet.has(e.target_id) && coreSet.has(e.source_id)) {
+        connectedCoreIndices.push(coreRankByNodeId.get(e.source_id) ?? 0);
       }
     }
     const avgDistIdx =
       connectedDistIndices.length > 0
         ? connectedDistIndices.reduce((acc, v) => acc + v, 0) / connectedDistIndices.length
+        : connectedCoreIndices.length > 0
+        ? connectedCoreIndices.reduce((acc, v) => acc + v, 0) / connectedCoreIndices.length
         : Number.POSITIVE_INFINITY;
 
     const { slots, numCols, numRows, groupKind } = buildRingColumnSlots(rNodes, edges, upstreamRankByNodeId);
@@ -740,11 +771,39 @@ export function computeStructuredTopologyLayout(
     }
   }
 
-  // 4) Posicionamento horizontal do CORE (centralizado sobre o mapa)
+  // 4) Posicionamento horizontal do CORE (centralizado quando único; alinhado aos filhos em Multi-CORE)
   if (coreNodes.length > 0) {
     const coreSpan = (coreNodes.length - 1) * distStepMin;
     const startX = canvasCenterX - coreSpan / 2 - cardWidth / 2;
-    const desiredCoreX = coreNodes.map((_, idx) => startX + idx * distStepMin);
+    let desiredCoreX = coreNodes.map((_, idx) => startX + idx * distStepMin);
+
+    if (coreNodes.length > 1) {
+      const rawCoreCenters: Array<number | null> = coreNodes.map((cn) => {
+        const childCenters: number[] = [];
+        for (const e of edges) {
+          const otherId =
+            e.source_id === cn.node_id ? e.target_id : e.target_id === cn.node_id ? e.source_id : null;
+          if (!otherId || coreSet.has(otherId)) {
+            continue;
+          }
+          const ox = finalX.get(otherId);
+          if (ox !== undefined) {
+            childCenters.push(ox + cardWidth / 2);
+          }
+        }
+        if (childCenters.length === 0) {
+          return null;
+        }
+        return childCenters.reduce((a, b) => a + b, 0) / childCenters.length;
+      });
+
+      if (rawCoreCenters.some((v) => v !== null)) {
+        desiredCoreX = rawCoreCenters.map((c, idx) =>
+          c !== null ? c - cardWidth / 2 : startX + idx * distStepMin
+        );
+      }
+    }
+
     const lockedCoreX = coreNodes.map((cn) => (cn.coord_locked ? cn.x : null));
     const solvedCoreX = resolve1DOrderedPositions(desiredCoreX, lockedCoreX, distStepMin);
     coreNodes.forEach((cn, idx) => {

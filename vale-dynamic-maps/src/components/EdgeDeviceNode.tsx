@@ -33,12 +33,14 @@ const EdgeDeviceNodeComponent: React.FC<NodeProps<EdgeDeviceFlowNode>> = ({ data
   const status = telemetry?.status ?? 'nodata';
   const inMaintenance = Boolean(telemetry?.inMaintenance || device.in_maintenance);
   const dupClass = classifyEdgeDeviceDuplex(device.speed_mbps, device.duplex);
-  const isMismatch = dupClass === 'duplex_mismatch';
+  const activeProblems = telemetry?.activeProblems ?? [];
+  const isMismatch = activeProblems.some((p) => p.severity >= 4);
+  const hasWarnTrigger = activeProblems.some((p) => p.severity >= 2);
   const isLegacy10m = dupClass === 'legacy_10m_half' || dupClass === 'legacy_10m_full';
   const isCableMoved = Boolean(telemetry?.cableMovedSuspected);
 
   const isCritical = !inMaintenance && (status === 'down' || isMismatch);
-  const isWarning = !inMaintenance && !isCritical && (status === 'warning' || isCableMoved);
+  const isWarning = !inMaintenance && !isCritical && (status === 'warning' || isCableMoved || hasWarnTrigger);
 
   let borderStyle = `1.5px solid ${tokens.nodeBorder}`;
   let accentColor = tokens.nodeIcon;

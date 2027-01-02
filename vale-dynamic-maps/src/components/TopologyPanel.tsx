@@ -44,7 +44,7 @@ import {
   saveStoredSalaTrail,
   updateSalaBreadcrumbTrail,
 } from '../utils/breadcrumb';
-import { classifyEdgeDeviceDuplex, searchTopologyDetailed } from '../utils/searchMatcher';
+import { searchTopologyDetailed } from '../utils/searchMatcher';
 import { canIsolateNodePath, extractUpstreamPathSubgraph } from '../utils/pathExtractor';
 import {
   buildSwitchEdgeDevicesView,
@@ -211,10 +211,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     nodes: parsed.nodes,
   });
 
-  useEffect(() => {
-    if (!effectiveSala) {
-      return;
-    }
+  const [prevSalaKey, setPrevSalaKey] = useState<string>(`${effectiveSala}|${urlFromParam ?? ''}`);
+  const currentSalaKey = `${effectiveSala}|${urlFromParam ?? ''}`;
+  if (effectiveSala && prevSalaKey !== currentSalaKey) {
+    setPrevSalaKey(currentSalaKey);
     setFocusedNodeId(null);
     setLocatedNodeId(null);
     setSelectedEdgeId(null);
@@ -225,20 +225,28 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     setDrawerEdgeDeviceId(null);
     setIsProblemsFilterActive(false);
     setProblemCursorIndex(-1);
-    closePopover();
     const nextTrail = resolveSalaTrailOnTopologyLoad({
       activeSala: effectiveSala,
       urlFromParam,
     });
     setSalaTrail(nextTrail);
-    saveStoredSalaTrail(nextTrail);
-  }, [effectiveSala, urlFromParam, closePopover]);
+  }
 
   useEffect(() => {
+    if (!effectiveSala) {
+      return;
+    }
+    closePopover();
+    saveStoredSalaTrail(salaTrail);
+  }, [effectiveSala, salaTrail, closePopover]);
+
+  const [prevDefaultLayer, setPrevDefaultLayer] = useState(options.defaultVisualLayer);
+  if (options.defaultVisualLayer !== prevDefaultLayer) {
+    setPrevDefaultLayer(options.defaultVisualLayer);
     if (options.defaultVisualLayer && options.defaultVisualLayer !== 'l1') {
       setVisualLayer(options.defaultVisualLayer);
     }
-  }, [options.defaultVisualLayer]);
+  }
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -295,9 +303,17 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
         parsed.edges,
         telemetry.byNodeId,
         telemetry.byEdgeId,
-        parsed.edgeDevices
+        parsed.edgeDevices,
+        { byDeviceId: telemetry.byDeviceId }
       ),
-    [parsed.nodes, parsed.edges, telemetry.byNodeId, telemetry.byEdgeId, parsed.edgeDevices]
+    [
+      parsed.nodes,
+      parsed.edges,
+      telemetry.byNodeId,
+      telemetry.byEdgeId,
+      parsed.edgeDevices,
+      telemetry.byDeviceId,
+    ]
   );
 
   const selectedEdge = useMemo(
@@ -512,14 +528,19 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   );
 
   const edgeDeviceCountsByNode = useMemo(() => {
-    const map: Record<string, { total: number; down: number }> = {};
+    const map: Record<string, { total: number; down: number; warn: number }> = {};
     for (const dev of parsed.edgeDevices) {
       if (!map[dev.parent_node_id]) {
-        map[dev.parent_node_id] = { total: 0, down: 0 };
+        map[dev.parent_node_id] = { total: 0, down: 0, warn: 0 };
       }
       map[dev.parent_node_id].total += 1;
-      if (telemetry.byDeviceId[dev.device_id]?.status === 'down') {
+      const dTel = telemetry.byDeviceId[dev.device_id];
+      const hasCritTrigger = (dTel?.activeProblems ?? []).some((p) => p.severity >= 4);
+      const hasWarnTrigger = (dTel?.activeProblems ?? []).some((p) => p.severity >= 2);
+      if (dTel?.status === 'down' || hasCritTrigger) {
         map[dev.parent_node_id].down += 1;
+      } else if (dTel?.status === 'warning' || dTel?.cableMovedSuspected || hasWarnTrigger) {
+        map[dev.parent_node_id].warn += 1;
       }
     }
     return map;
@@ -771,7 +792,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
   const flowNodes: AnyFlowNode[] = useMemo(() => {
     if (edgeTopologyLayout) {
       const parent = edgeTopologyLayout.parentNode;
-      const counts = edgeDeviceCountsByNode[parent.node_id] ?? { total: 0, down: 0 };
+      const counts = edgeDeviceCountsByNode[parent.node_id] ?? { total: 0, down: 0, warn: 0 };
       const parentFlowNode: SwitchFlowNode = {
         id: parent.node_id,
         type: 'switchNode',
@@ -785,6 +806,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           telemetry: telemetry.byNodeId[parent.node_id],
           edgeDeviceCount: counts.total,
           edgeDeviceDownCount: counts.down,
+          edgeDeviceWarnCount: counts.warn,
           incidentCount: incidentCountByNode[parent.node_id] ?? 0,
           repAltPorts: graphAnalysis.repAltPortsByNode[parent.node_id] ?? [],
           tokens,
@@ -825,7 +847,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     }
 
     const switchNodes: SwitchFlowNode[] = layoutNodes.map((node) => {
-      const counts = edgeDeviceCountsByNode[node.node_id] ?? { total: 0, down: 0 };
+      const counts = edgeDeviceCountsByNode[node.node_id] ?? { total: 0, down: 0, warn: 0 };
       const isProbableCause = graphAnalysis.probableCauseMap[node.node_id] !== undefined;
       const impactedCount = graphAnalysis.probableCauseMap[node.node_id] ?? 0;
       const isImpacted = graphAnalysis.impactedByMap[node.node_id] !== undefined;
@@ -874,6 +896,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           telemetry: telemetry.byNodeId[node.node_id],
           edgeDeviceCount: counts.total,
           edgeDeviceDownCount: counts.down,
+          edgeDeviceWarnCount: counts.warn,
           incidentCount: incidentCountByNode[node.node_id] ?? 0,
           repAltPorts,
           tokens,
@@ -953,7 +976,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
             visualLayer,
             trafficWarnPct: warnPct,
             trafficCritPct: critPct,
-            isMismatch: classifyEdgeDeviceDuplex(item.device.speed_mbps, item.device.duplex) === 'duplex_mismatch',
+            isMismatch: Boolean((dTel?.activeProblems ?? []).some((p) => p.severity >= 4)),
             isCableMoved: Boolean(dTel?.cableMovedSuspected),
             tokens,
             onSelectDevice: handleOpenEdgeDeviceDrawer,
@@ -1041,6 +1064,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     focusSet,
     selectedEdgeId,
     handleSelectEdge,
+    handleOpenEdgeDeviceDrawer,
     problemsFilterSet,
     isolatedPathResult,
     searchMatchNodeIds,
@@ -1205,6 +1229,8 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     }
   }, [closePopover, rfInstance]);
 
+  const hasOpenDrawer = Boolean(drawerNodeId || drawerEdgeDeviceId);
+
   useEffect(() => {
     if (!rfInstance) {
       return;
@@ -1215,7 +1241,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       rfInstance.fitView({ padding: pad, maxZoom, duration: 420 });
     }, 55);
     return () => window.clearTimeout(timer);
-  }, [rfInstance, ringView, isolatedPathResult, edgeTopologyLayout, Boolean(drawerNodeId || drawerEdgeDeviceId), effectiveSala]);
+  }, [rfInstance, ringView, isolatedPathResult, edgeTopologyLayout, hasOpenDrawer, effectiveSala]);
 
   const handleToggleIncidents = useCallback(
     (rect: DOMRect) => {

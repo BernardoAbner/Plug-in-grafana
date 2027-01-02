@@ -1,7 +1,8 @@
 import type { DataFrame } from '@grafana/data';
 import { TopologyEdge, TopologyNode } from '../types';
 import { extractInterfaceFromMetricName, interfacesMatch, normalizeInterfaceName } from './interfaceNormalizer';
-import { matchZabbixTelemetry } from './zabbixMatcher';
+import { analyzeTopologyGraph } from './graphIntelligence';
+import { extractZabbixProblems, matchZabbixTelemetry } from './zabbixMatcher';
 
 function makeMetricFrame(name: string, values: number[]): DataFrame {
   return {
@@ -255,5 +256,69 @@ describe('zabbixMatcher', () => {
     expect(result.byDeviceId['ED-ZONAB'].customMetrics).toEqual([
       { name: 'Modbus scan cycle ms', value: 14.5 },
     ]);
+  });
+
+  it('parses Zabbix Problems DataFrame (queryType=2) for switches and edge devices and surfaces them in graphIntelligence incidents', () => {
+    const pingSw1 = makeMetricFrame('SIM-SE01-A01-SW01: ICMP ping', [1]);
+    const pingSw2 = makeMetricFrame('SIM-SE01-A01-SW02: ICMP ping', [1]);
+    const pingPlc = makeMetricFrame('SIM-SE01-PLC-01: ICMP ping', [1]);
+
+    const problemsFrame: DataFrame = {
+      name: 'Problems',
+      length: 2,
+      fields: [
+        { name: 'Host', type: 'string' as any, config: {}, values: ['SIM-SE01-A01-SW01', 'SIM-SE01-PLC-01'] as any },
+        {
+          name: 'Problem',
+          type: 'string' as any,
+          config: {},
+          values: ['Interface Fa0/1: High CRC errors', 'Link in 100M Half-Duplex mismatch'] as any,
+        },
+        { name: 'Severity', type: 'string' as any, config: {}, values: ['Warning', 'High'] as any },
+        { name: 'Acknowledged', type: 'string' as any, config: {}, values: ['Yes', 'No'] as any },
+        { name: 'Operational data', type: 'string' as any, config: {}, values: ['42 err/s', 'Half-Duplex'] as any },
+      ],
+    };
+
+    const extracted = extractZabbixProblems([problemsFrame]);
+    expect(extracted.problems).toHaveLength(2);
+    expect(extracted.problems[0].severity).toBe(2);
+    expect(extracted.problems[0].acknowledged).toBe(true);
+    expect(extracted.problems[1].severity).toBe(4);
+
+    const edgeDevices = [
+      {
+        device_id: 'ED-PLC-01',
+        parent_node_id: 'SW-02',
+        switch_port: 'Fa0/4',
+        name: 'SIM-SE01-PLC-01',
+        ip: '10.250.50.91',
+        device_type: 'PLC',
+        zabbix_host: 'SIM-SE01-PLC-01',
+        speed_mbps: 100,
+        duplex: 'Half',
+        dep_nivel: 'porta',
+      },
+    ];
+
+    const tel = matchZabbixTelemetry({
+      series: [pingSw1, pingSw2, pingPlc, problemsFrame],
+      nodes,
+      edges,
+      edgeDevices,
+    });
+
+    expect(tel.byNodeId['SW-01'].status).toBe('warning');
+    expect(tel.byNodeId['SW-01'].acknowledged).toBe(true);
+    expect(tel.byNodeId['SW-01'].activeProblems).toHaveLength(1);
+
+    expect(tel.byDeviceId['ED-PLC-01'].status).toBe('warning');
+    expect(tel.byDeviceId['ED-PLC-01'].activeProblems).toHaveLength(1);
+
+    const analysis = analyzeTopologyGraph(nodes, edges, tel.byNodeId, tel.byEdgeId, edgeDevices, {
+      byDeviceId: tel.byDeviceId,
+    });
+    expect(analysis.incidents.some((i) => i.id === 'degrad:SW-01' && i.title.includes('High CRC errors'))).toBe(true);
+    expect(analysis.incidents.some((i) => i.id === 'edge-dev:SW-02' && i.severity === 'critical')).toBe(true);
   });
 });

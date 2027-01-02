@@ -30,7 +30,10 @@ const PopoverActionsContext = createContext<PopoverActions | null>(null);
 export const PopoverProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activePopover, setActivePopover] = useState<ActivePopoverState | null>(null);
   const activeRef = useRef<ActivePopoverState | null>(null);
-  activeRef.current = activePopover;
+
+  useEffect(() => {
+    activeRef.current = activePopover;
+  }, [activePopover]);
 
   const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

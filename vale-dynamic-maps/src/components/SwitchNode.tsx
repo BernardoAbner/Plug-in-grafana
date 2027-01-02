@@ -32,6 +32,7 @@ export interface SwitchNodeData extends Record<string, unknown> {
   telemetry?: SwitchTelemetry;
   edgeDeviceCount: number;
   edgeDeviceDownCount: number;
+  edgeDeviceWarnCount?: number;
   incidentCount: number;
   repAltPorts: string[];
   tokens: TopologyThemeTokens;
@@ -72,6 +73,7 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     telemetry,
     edgeDeviceCount,
     edgeDeviceDownCount,
+    edgeDeviceWarnCount = 0,
     incidentCount,
     repAltPorts,
     tokens,
@@ -405,7 +407,9 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
   }
 
   const incidentAccent = isCritical ? tokens.critical : tokens.warning;
-  const edgeAccent = edgeDeviceDownCount > 0 ? tokens.critical : tokens.accent;
+  const hasEdgeAlert = edgeDeviceDownCount > 0 || edgeDeviceWarnCount > 0;
+  const edgeAccent =
+    edgeDeviceDownCount > 0 ? tokens.critical : edgeDeviceWarnCount > 0 ? tokens.warning : tokens.accent;
   const nodePopoverId = `node:${topologyNode.node_id}`;
   const incidentsPopoverId = `node-incidents:${topologyNode.node_id}`;
   const devicesPopoverId = `node-devices:${topologyNode.node_id}`;
@@ -490,7 +494,7 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
           {edgeDeviceCount > 0 && (
             <button
               type="button"
-              className={clickableActionBtnClass(edgeAccent, edgeDeviceDownCount > 0)}
+              className={clickableActionBtnClass(edgeAccent, hasEdgeAlert)}
               data-vale-popover-trigger={devicesPopoverId}
               onClick={(e) => {
                 e.stopPropagation();

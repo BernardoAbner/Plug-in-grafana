@@ -1,4 +1,4 @@
-import { EdgeDevice, EdgeTelemetry, SwitchTelemetry, TopologyEdge, TopologyNode } from '../types';
+import { EdgeDevice, EdgeDeviceTelemetry, EdgeTelemetry, SwitchTelemetry, TopologyEdge, TopologyNode } from '../types';
 
 export interface OpenRingSecondFailureRisk {
   ringId: string;
@@ -29,6 +29,8 @@ export interface GraphAnalysisOptions {
   simulatedDownNodeIds?: Set<string>;
   /** Enlaces simulados como DOWN para preparação do modo What-If (não muta byEdgeId) */
   simulatedDownEdgeIds?: Set<string>;
+  /** Telemetria + Triggers Zabbix dos dispositivos de borda (sobe alertas de borda para o botão Alertas) */
+  byDeviceId?: Record<string, EdgeDeviceTelemetry>;
 }
 
 export interface RingStructureAnalysis {
@@ -818,7 +820,7 @@ export function analyzeTopologyGraph(
     });
   }
 
-  // Degradações em switches UP (warning: CPU alta, perda de pacote, erros L1 / Half-Duplex)
+  // Degradações e Triggers Zabbix em switches UP (CPU alta, perda, erros L1, Half-Duplex, Problems Zabbix)
   for (const node of nodes) {
     if (downSet.has(node.node_id)) {
       continue;
@@ -827,12 +829,16 @@ export function analyzeTopologyGraph(
     const nodeEdges = edges.filter((e) => e.source_id === node.node_id || e.target_id === node.node_id);
     const l1Edges = nodeEdges.filter((e) => byEdgeId[e.edge_id]?.hasL1Error && byEdgeId[e.edge_id]?.status !== 'down');
     const isSwWarn = swTel?.status === 'warning';
+    const swProblems = (swTel?.activeProblems ?? []).filter((p) => p.severity >= 2);
 
-    if (!isSwWarn && l1Edges.length === 0) {
+    if (!isSwWarn && l1Edges.length === 0 && swProblems.length === 0) {
       continue;
     }
 
     const reasons: string[] = [];
+    for (const prob of swProblems.slice(0, 3)) {
+      reasons.push(prob.problem);
+    }
     if (swTel?.cpuUtil !== undefined && swTel.cpuUtil >= 85) {
       reasons.push(`CPU ${swTel.cpuUtil.toFixed(0)}%`);
     }
@@ -853,21 +859,83 @@ export function analyzeTopologyGraph(
       reasons.push('Degradação operacional');
     }
 
+    const hasHighTrigger = swProblems.some((p) => p.severity >= 4);
     const devCount = deviceCountByNode[node.node_id] ?? 0;
     const label = node.label || node.hostname;
     incidents.push({
       id: `degrad:${node.node_id}`,
-      severity: 'warning',
+      severity: hasHighTrigger ? 'critical' : 'warning',
       category: 'degradation',
-      title: `Degradação em ${label}: ${reasons.slice(0, 2).join(' · ')}`,
+      title: `${hasHighTrigger ? 'Trigger crítica' : 'Degradação'} em ${label}: ${reasons.slice(0, 2).join(' · ')}`,
       probableCauseLabel: label,
       detail: `${node.hostname} (${node.ip || 'sem IP'}) — ${reasons.join(', ')}.`,
       focusNodeIds: [node.node_id],
       ringId: isAccessRingGroup(node.ring_id, nodes, edges) ? node.ring_id : undefined,
       affectedSwitches: 1,
       affectedEdgeDevices: devCount,
-      impactScore: 100 + devCount,
+      impactScore: (hasHighTrigger ? 260 : 100) + devCount,
     });
+  }
+
+  // Alertas/Quedas/Triggers Zabbix em dispositivos de borda (agrupados por switch pai UP)
+  const byDeviceId = options?.byDeviceId;
+  if (byDeviceId && edgeDevices.length > 0) {
+    const alertDevsByParent = new Map<string, Array<{ dev: EdgeDevice; tel: EdgeDeviceTelemetry }>>();
+    for (const dev of edgeDevices) {
+      if (downSet.has(dev.parent_node_id)) {
+        continue; // Switch pai já está DOWN (causa provável já listada)
+      }
+      const dTel = byDeviceId[dev.device_id];
+      if (!dTel || dTel.inMaintenance) {
+        continue;
+      }
+      const hasTrigger = (dTel.activeProblems ?? []).some((p) => p.severity >= 2);
+      const isAlert = dTel.status === 'down' || dTel.status === 'warning' || dTel.cableMovedSuspected || hasTrigger;
+      if (!isAlert) {
+        continue;
+      }
+      const list = alertDevsByParent.get(dev.parent_node_id) ?? [];
+      list.push({ dev, tel: dTel });
+      alertDevsByParent.set(dev.parent_node_id, list);
+    }
+
+    for (const [parentId, items] of alertDevsByParent) {
+      const parentNode = nodeById.get(parentId);
+      if (!parentNode) {
+        continue;
+      }
+      const parentLabel = parentNode.label || parentNode.hostname;
+      const hasCrit = items.some(
+        ({ tel }) => tel.status === 'down' || (tel.activeProblems ?? []).some((p) => p.severity >= 4)
+      );
+      const downCount = items.filter(({ tel }) => tel.status === 'down').length;
+      const triggerNames = items
+        .flatMap(({ tel }) => (tel.activeProblems ?? []).filter((p) => p.severity >= 2).map((p) => p.problem))
+        .slice(0, 2);
+      const sampleNames = items.slice(0, 3).map(({ dev }) => `${dev.name}${dev.switch_port ? ` (${dev.switch_port})` : ''}`);
+      const summaryParts: string[] = [];
+      if (downCount > 0) {
+        summaryParts.push(`${downCount} fora`);
+      }
+      if (triggerNames.length > 0) {
+        summaryParts.push(triggerNames.join(' · '));
+      } else if (items.length > downCount) {
+        summaryParts.push(`${items.length - downCount} em alerta`);
+      }
+      incidents.push({
+        id: `edge-dev:${parentId}`,
+        severity: hasCrit ? 'critical' : 'warning',
+        category: 'degradation',
+        title: `Borda em ${parentLabel}: ${summaryParts.join(' · ') || `${items.length} alerta(s)`}`,
+        probableCauseLabel: parentLabel,
+        detail: `${items.length} ativo(s) de borda em ${parentNode.hostname}: ${sampleNames.join(', ')}${items.length > 3 ? ` +${items.length - 3}` : ''}.`,
+        focusNodeIds: [parentId],
+        ringId: isAccessRingGroup(parentNode.ring_id, nodes, edges) ? parentNode.ring_id : undefined,
+        affectedSwitches: 0,
+        affectedEdgeDevices: items.length,
+        impactScore: (hasCrit ? 180 : 80) + items.length * 5,
+      });
+    }
   }
 
   incidents.sort((a, b) => b.impactScore - a.impactScore);
