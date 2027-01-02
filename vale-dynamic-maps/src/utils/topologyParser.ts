@@ -97,6 +97,28 @@ function parseNodeRecord(rec: Record<string, unknown>, cols: ColumnMappingOption
   };
 }
 
+/**
+ * Sanitiza nomes de interface física contra erros de parse de `description`/`ifAlias` no script exportador
+ * (ex.: `"DOWN"`, `"UP::HOSTNAME::10.x.x.x"`, `"TU-..."`), aceitando apenas identificadores reais de porta/canal.
+ */
+export function sanitizePhysicalPortLabel(raw: string): string {
+  const s = (raw || '').trim();
+  if (!s) {
+    return '';
+  }
+  if (/^(up|down|unknown|null|none|n\/a|-)$/i.test(s)) {
+    return '';
+  }
+  if (s.includes('::') || s.includes('>')) {
+    return '';
+  }
+  // Aceita padrões legítimos de interfaces OT/IT: Gi1/0/1, 2x Gi0/1..2, Fa0/1, Te1/1/1, Eth1, Po16, RF1, WLAN, 1/1/1, Slot/Port
+  if (/^(\d+x\s+)?(gi|gig|fa|fast|te|ten|tw|fo|hu|eth|en|po|port|rf|radio|wlan|wifi|lo|vl|se|br|\d+\/\d+)/i.test(s)) {
+    return s;
+  }
+  return '';
+}
+
 function parseEdgeRecord(rec: Record<string, unknown>, cols: ColumnMappingOptions, index: number): TopologyEdge | null {
   const sourceId = toStr(rec[cols.sourceIdCol] ?? rec.source_id);
   const targetId = toStr(rec[cols.targetIdCol] ?? rec.target_id);
@@ -107,8 +129,8 @@ function parseEdgeRecord(rec: Record<string, unknown>, cols: ColumnMappingOption
     edge_id: toStr(rec[cols.edgeIdCol] ?? rec.edge_id, `LNK-${index + 1}`),
     source_id: sourceId,
     target_id: targetId,
-    source_port: toStr(rec[cols.sourcePortCol] ?? rec.source_port),
-    target_port: toStr(rec[cols.targetPortCol] ?? rec.target_port),
+    source_port: sanitizePhysicalPortLabel(toStr(rec[cols.sourcePortCol] ?? rec.source_port)),
+    target_port: sanitizePhysicalPortLabel(toStr(rec[cols.targetPortCol] ?? rec.target_port)),
     ring_id: toStr(rec[cols.edgeRingIdCol] ?? rec.ring_id),
     speed_mbps: toNum(rec[cols.speedMbpsCol] ?? rec.speed_mbps, 1000),
     media_type: toStr(rec[cols.mediaTypeCol] ?? rec.media_type),

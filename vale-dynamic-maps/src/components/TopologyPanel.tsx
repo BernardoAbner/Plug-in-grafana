@@ -636,10 +636,11 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
 
     const groups: RingGroupFlowNode[] = [];
     for (const [ringId, ringNodes] of byRing.entries()) {
-      if (ringNodes.length < 2) {
+      const upper = ringId.toUpperCase();
+      const minGroupMembers = upper === 'DIST' || upper === 'RF-LINK' ? 2 : 1;
+      if (ringNodes.length < minGroupMembers) {
         continue;
       }
-      const upper = ringId.toUpperCase();
 
       let minX = Number.POSITIVE_INFINITY;
       let minY = Number.POSITIVE_INFINITY;
@@ -882,6 +883,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
           isImpacted,
           hasL1Issue: l1IssueNodeIds.has(node.node_id),
           isFocused,
+          isSpurInRing: graphAnalysis.spurNodeIds.has(node.node_id),
           isIsolatedTarget,
           isolatedRole,
           isDimmed,
@@ -1109,7 +1111,9 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
     }
 
     const ringList = Array.from(ringMap.values()).sort((a, b) => a.ringId.localeCompare(b.ringId));
-    const ringsOpen = ringList.filter((r) => r.isOpenRing).length;
+    // Contabiliza estritamente ANÉIS REDUNDANTES REAIS confirmados por Tarjan (jamais soma Cascatas ou Ramais!)
+    const ringsTotal = graphAnalysis.redundantRingIds.size;
+    const ringsOpen = graphAnalysis.openRingIds.size;
 
     const headerStats: HeaderStats = {
       switchesOk,
@@ -1119,7 +1123,7 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
       switchesNoData,
       switchesTotal: parsed.nodes.length,
       ringsOpen,
-      ringsTotal: ringList.length,
+      ringsTotal,
       edgeDevicesOk,
       edgeDevicesTotal: parsed.edgeDevices.length,
       l1Errors,
@@ -2274,7 +2278,10 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
               <span>{ringView.isRedundantRing ? `Anel: ${activeRing}` : `Grupo: ${activeRing}`}</span>
             </span>
             <span style={{ color: tokens.textSecondary, fontWeight: 600 }}>
-              {ringView.ringNodeCount} switches + {ringView.aggregatorCount} agregador(es)
+              {ringView.isRedundantRing && ringView.spurMemberCount > 0
+                ? `${ringView.cycleMemberCount} no ciclo + ${ringView.spurMemberCount} em ramal + ${ringView.aggregatorCount} agregador(es)`
+                : `${ringView.ringNodeCount} switch(es) + ${ringView.aggregatorCount} agregador(es)`}
+              {ringView.cycleCount >= 2 ? ` · ${ringView.cycleCount} sub-anéis acoplados` : ''}
             </span>
             {!ringView.isRedundantRing ? (
               <span style={{ color: tokens.warning, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -2287,10 +2294,37 @@ const TopologyCanvasInner: React.FC<PanelProps<TopologyPanelOptions>> = ({
                 <span>ANEL ABERTO (Enlace interrompido)</span>
               </span>
             ) : (
-              <span style={{ color: tokens.ok, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <CheckCircleIcon size={13} />
-                <span>Anel redundante fechado</span>
-              </span>
+              <>
+                <span style={{ color: tokens.ok, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <CheckCircleIcon size={13} />
+                  <span>Anel redundante fechado</span>
+                </span>
+                {(() => {
+                  const downSpurs = ringView.nodes.filter(
+                    (n) =>
+                      graphAnalysis.spurNodeIds.has(n.node_id) &&
+                      telemetry.byNodeId[n.node_id]?.status === 'down'
+                  );
+                  if (downSpurs.length === 0) {
+                    return null;
+                  }
+                  return (
+                    <span
+                      style={{
+                        color: tokens.critical,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                      }}
+                    >
+                      <AlertTriangleIcon size={13} />
+                      <span>
+                        Ramal externo fora ({downSpurs.map((s) => s.label || s.hostname).join(', ')})
+                      </span>
+                    </span>
+                  );
+                })()}
+              </>
             )}
             <button
               type="button"

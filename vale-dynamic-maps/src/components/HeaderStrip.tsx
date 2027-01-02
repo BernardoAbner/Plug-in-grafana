@@ -696,20 +696,37 @@ export const HeaderStrip: React.FC<HeaderStripProps> = ({
           <button
             type="button"
             className={statusCounterBtnClass(false)}
-            onClick={() => onClickOpenRingsCounter?.()}
+            onClick={() => {
+              if (stats.ringsOpen > 0) {
+                onClickOpenRingsCounter?.();
+              }
+            }}
             title={
-              stats.ringsOpen > 0
+              stats.ringsTotal === 0
+                ? 'Nenhum anel redundante nesta topologia (apenas cascatas/ramais)'
+                : stats.ringsOpen > 0
                 ? 'Ir para o próximo anel aberto'
                 : 'Todos os anéis redundantes estão fechados'
             }
+            style={{
+              opacity: stats.ringsTotal === 0 ? 0.72 : 1,
+              cursor: stats.ringsOpen > 0 ? 'pointer' : 'default',
+            }}
           >
             <span>Anéis</span>
             <strong
               style={{
-                color: stats.ringsOpen > 0 ? tokens.critical : tokens.textPrimary,
+                color:
+                  stats.ringsOpen > 0
+                    ? tokens.critical
+                    : stats.ringsTotal === 0
+                    ? tokens.textMuted
+                    : tokens.textPrimary,
               }}
             >
-              {stats.ringsOpen > 0
+              {stats.ringsTotal === 0
+                ? '0'
+                : stats.ringsOpen > 0
                 ? `${stats.ringsOpen}/${stats.ringsTotal} aberto(s)`
                 : `${stats.ringsTotal} OK`}
             </strong>

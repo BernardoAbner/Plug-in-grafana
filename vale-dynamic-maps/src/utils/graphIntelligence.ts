@@ -190,7 +190,13 @@ function computeCoreDistances(
 }
 
 /**
- * Extrai o subgrafo de um grupo de acesso (switches do grupo + agregadores diretamente acoplados).
+ * Extrai o subgrafo completo de um grupo de acesso:
+ *  1) Switches membros do grupo (`ring_id === ringId`)
+ *  2) Agregadores diretamente acoplados (`core`, `distribution` ou `is_ring_aggregator`)
+ *  3) Fechamento real pelo Backbone: quando o grupo é dual-homed em >= 2 agregadores que não possuem
+ *     cabo direto entre si (ex.: `DIST-05` e `DIST-06` fechando via `CORE-01`), inclui automaticamente
+ *     o menor caminho estritamente pela infraestrutura upstream (`CORE`/`DIST`) e seus enlaces reais!
+ *     (Jamais atravessa switches `access` de outros grupos.)
  */
 export function extractRingSubgraph(
   ringId: string,
@@ -204,24 +210,106 @@ export function extractRingSubgraph(
   const nodeById = new Map(allNodes.map((n) => [n.node_id, n]));
   const memberIds = new Set(allNodes.filter((n) => n.ring_id === ringId).map((n) => n.node_id));
   const aggregatorIds = new Set<string>();
-  const subEdges: TopologyEdge[] = [];
+  const subEdgesMap = new Map<string, TopologyEdge>();
+
+  const isUpstreamInfra = (n: TopologyNode | undefined): boolean =>
+    Boolean(n && (n.role === 'core' || n.role === 'distribution' || n.is_ring_aggregator) && !isRadioNode(n, allEdges));
 
   for (const edge of allEdges) {
     const sIn = memberIds.has(edge.source_id);
     const tIn = memberIds.has(edge.target_id);
     if (sIn && tIn) {
-      subEdges.push(edge);
+      subEdgesMap.set(edge.edge_id, edge);
     } else if (sIn || tIn) {
       const extId = sIn ? edge.target_id : edge.source_id;
       const extNode = nodeById.get(extId);
-      if (extNode && (extNode.role === 'core' || extNode.role === 'distribution' || extNode.is_ring_aggregator)) {
+      if (isUpstreamInfra(extNode)) {
         aggregatorIds.add(extId);
-        subEdges.push(edge);
+        subEdgesMap.set(edge.edge_id, edge);
       }
     }
   }
 
-  return { memberIds, aggregatorIds, subEdges };
+  // Inclui enlaces diretos já existentes entre os agregadores acoplados
+  if (aggregatorIds.size >= 2) {
+    for (const edge of allEdges) {
+      if (aggregatorIds.has(edge.source_id) && aggregatorIds.has(edge.target_id)) {
+        subEdgesMap.set(edge.edge_id, edge);
+      }
+    }
+
+    // Verifica se todos os agregadores já estão conectados entre si por enlaces diretos;
+    // caso contrário, busca o menor caminho real no backbone upstream (ex.: DIST-05 <-> CORE-01 <-> DIST-06)
+    const backboneAdj = new Map<string, Array<{ neighborId: string; edge: TopologyEdge }>>();
+    for (const n of allNodes) {
+      if (!memberIds.has(n.node_id) && isUpstreamInfra(n)) {
+        backboneAdj.set(n.node_id, []);
+      }
+    }
+    for (const e of allEdges) {
+      if (backboneAdj.has(e.source_id) && backboneAdj.has(e.target_id) && e.source_id !== e.target_id) {
+        backboneAdj.get(e.source_id)!.push({ neighborId: e.target_id, edge: e });
+        backboneAdj.get(e.target_id)!.push({ neighborId: e.source_id, edge: e });
+      }
+    }
+
+    const directAggList = Array.from(aggregatorIds);
+    const anchorAgg = directAggList[0];
+    for (let i = 1; i < directAggList.length; i++) {
+      const targetAgg = directAggList[i];
+      // Checa se já existe enlace direto entre anchorAgg e targetAgg em subEdgesMap
+      const alreadyDirect = Array.from(subEdgesMap.values()).some(
+        (e) =>
+          (e.source_id === anchorAgg && e.target_id === targetAgg) ||
+          (e.source_id === targetAgg && e.target_id === anchorAgg)
+      );
+      if (alreadyDirect) {
+        continue;
+      }
+
+      // BFS estrito no backbone upstream de anchorAgg até targetAgg
+      const prev = new Map<string, { parentId: string; edge: TopologyEdge } | null>([[anchorAgg, null]]);
+      const q = [anchorAgg];
+      let head = 0;
+      while (head < q.length && !prev.has(targetAgg)) {
+        const curr = q[head++];
+        for (const step of backboneAdj.get(curr) ?? []) {
+          if (!prev.has(step.neighborId)) {
+            prev.set(step.neighborId, { parentId: curr, edge: step.edge });
+            q.push(step.neighborId);
+          }
+        }
+      }
+
+      if (prev.has(targetAgg)) {
+        let cur: string | undefined = targetAgg;
+        while (cur) {
+          aggregatorIds.add(cur);
+          const link = prev.get(cur);
+          if (!link) {
+            break;
+          }
+          subEdgesMap.set(link.edge.edge_id, link.edge);
+          // Inclui também enlaces paralelos (LACP) entre o mesmo par de backbone se existirem
+          for (const e of allEdges) {
+            if (
+              (e.source_id === link.parentId && e.target_id === cur) ||
+              (e.source_id === cur && e.target_id === link.parentId)
+            ) {
+              subEdgesMap.set(e.edge_id, e);
+            }
+          }
+          cur = link.parentId;
+        }
+      }
+    }
+  }
+
+  return {
+    memberIds,
+    aggregatorIds,
+    subEdges: Array.from(subEdgesMap.values()),
+  };
 }
 
 /**
@@ -274,48 +362,6 @@ export function analyzeRingStructure(
 
   for (const e of subEdges) {
     addSimpleEdge(e.source_id, e.target_id);
-  }
-
-  // 2) Se >= 2 agregadores alimentam o grupo, conecta agregadores que se alcançam pelo backbone
-  //    (fora dos membros do grupo) para refletir o fechamento real de anéis dual-homed (ex.: ANEL-03)
-  if (aggregatorIds.size >= 2) {
-    const outsideAdj = new Map<string, string[]>();
-    for (const n of allNodes) {
-      if (!memberIds.has(n.node_id)) {
-        outsideAdj.set(n.node_id, []);
-      }
-    }
-    for (const e of allEdges) {
-      if (!memberIds.has(e.source_id) && !memberIds.has(e.target_id)) {
-        outsideAdj.get(e.source_id)?.push(e.target_id);
-        outsideAdj.get(e.target_id)?.push(e.source_id);
-      }
-    }
-
-    const aggList = Array.from(aggregatorIds);
-    const seenAgg = new Set<string>();
-    for (const startAgg of aggList) {
-      if (seenAgg.has(startAgg)) {
-        continue;
-      }
-      const reached = new Set<string>([startAgg]);
-      const q = [startAgg];
-      let head = 0;
-      while (head < q.length) {
-        const curr = q[head++];
-        for (const nb of outsideAdj.get(curr) ?? []) {
-          if (!reached.has(nb)) {
-            reached.add(nb);
-            q.push(nb);
-          }
-        }
-      }
-      const groupAggs = aggList.filter((a) => reached.has(a));
-      groupAggs.forEach((a) => seenAgg.add(a));
-      for (let i = 0; i < groupAggs.length - 1; i++) {
-        addSimpleEdge(groupAggs[i], groupAggs[i + 1]);
-      }
-    }
   }
 
   // 3) Algoritmo de Tarjan para Componentes Biconexos (BCC) sobre o grafo simples

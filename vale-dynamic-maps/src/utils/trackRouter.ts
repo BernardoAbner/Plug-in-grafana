@@ -424,12 +424,13 @@ export function computeGroupHeaderKeepOutBoxes(
 
   const boxes: BoxRect[] = [];
   for (const [groupId, members] of byGroup.entries()) {
-    if (members.length < 2) {
+    const upper = groupId.toUpperCase();
+    const minMembers = upper === 'DIST' || upper === 'RF-LINK' ? 2 : 1;
+    if (members.length < minMembers) {
       continue;
     }
     const minX = Math.min(...members.map((n) => n.x)) - padX;
     const minY = Math.min(...members.map((n) => n.y)) - padTop;
-    const upper = groupId.toUpperCase();
     const isDist = upper === 'DIST';
     const hasRingOpenLabel = upper.startsWith('ANEL');
     // Espelha exatamente o maxPillWidth de RingGroupNode.tsx em qualquer nível de zoom (incluso zoom out panorâmico)

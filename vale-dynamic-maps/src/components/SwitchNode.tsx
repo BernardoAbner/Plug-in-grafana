@@ -41,6 +41,7 @@ export interface SwitchNodeData extends Record<string, unknown> {
   isImpacted: boolean;
   hasL1Issue: boolean;
   isFocused: boolean;
+  isSpurInRing?: boolean;
   isIsolatedTarget?: boolean;
   isolatedRole?: 'target' | 'upstream' | 'downstream';
   isDimmed: boolean;
@@ -79,6 +80,7 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     isImpacted,
     hasL1Issue,
     isFocused,
+    isSpurInRing = false,
     isIsolatedTarget,
     isolatedRole,
     isDimmed,
@@ -391,6 +393,15 @@ const SwitchNodeComponent: React.FC<NodeProps<SwitchFlowNode>> = ({ data, select
     leftContextBadge = <span className={contextPillClass(tokens.textSecondary)}>DIST</span>;
   } else if (topologyNode.role === 'radio') {
     leftContextBadge = <span className={contextPillClass(tokens.textSecondary)}>RF</span>;
+  } else if (isSpurInRing) {
+    leftContextBadge = (
+      <span
+        className={contextPillClass(tokens.warning, `color-mix(in srgb, ${tokens.warningBorder} 65%, transparent)`)}
+        title="Switch em ramificação/cauda fora do ciclo — sem redundância de anel"
+      >
+        RAMAL
+      </span>
+    );
   }
 
   const incidentAccent = isCritical ? tokens.critical : tokens.warning;
